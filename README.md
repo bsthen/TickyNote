@@ -1,7 +1,7 @@
 # 📝 TickyNote
 
 A modern, frameless **Sticky Note & To-Do List** desktop app written in Rust with
-[`eframe`/`egui`](https://github.com/emilk/egui). Tiny single binary, no runtime needed.
+[`eframe`/`egui`](https://github.com/emilk/egui). Tiny single binary, no runtime needed. Uses the OpenGL (glow) renderer so it runs on older GPUs and drivers.
 
 ## Features
 
@@ -42,7 +42,7 @@ sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev 
 
 The release profile uses `opt-level = "z"`, `lto = true`, `strip = true`, `codegen-units = 1`
 and `panic = "abort"` for a small binary. On Windows release builds the console window is
-hidden via `windows_subsystem = "windows"` (debug builds keep the console for logs).
+hidden via `windows_subsystem = "windows"` (debug builds keep the console for logs). Startup errors and panics are written to `error.log` next to `tasks.json`.
 
 ## Push to GitHub
 

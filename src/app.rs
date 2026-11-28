@@ -900,7 +900,7 @@ impl eframe::App for StickyApp {
             });
     }
 
-    fn on_exit(&mut self) {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.persist();
     }
 }

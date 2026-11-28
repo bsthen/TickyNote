@@ -8,7 +8,18 @@ license = "MIT"
 readme = "README.md"
 
 [dependencies]
-eframe = "0.37"
+# OpenGL (glow) renderer instead of wgpu: works on older GPUs/drivers (e.g. Boot Camp)
+# where DirectX 12 / Vulkan initialisation fails silently, and gives proper window transparency.
+eframe = { version = "0.37", default-features = false, features = [
+    "accesskit",
+    "clipboard",
+    "default_fonts",
+    "glow",
+    "links",
+    "system_fonts",
+    "wayland",
+    "x11",
+] }
 egui = "0.37"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

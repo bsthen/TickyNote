@@ -22,17 +22,51 @@ fn main() -> eframe::Result {
 
     let options = eframe::NativeOptions {
         viewport,
+        renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
 
-    eframe::run_native(
+    install_panic_log();
+
+    let result = eframe::run_native(
         "TickyNote",
         options,
         Box::new(move |cc| {
             install_fonts(&cc.egui_ctx);
             Ok(Box::new(app::StickyApp::new(state)))
         }),
-    )
+    );
+
+    if let Err(err) = &result {
+        log_error(&format!("startup failed: {err}"));
+    }
+    result
+}
+
+/// Path of `error.log`, next to `tasks.json`.
+fn log_path() -> std::path::PathBuf {
+    let mut p = models::AppState::data_path();
+    p.set_file_name("error.log");
+    p
+}
+
+/// Appends a line to `error.log`. Release builds on Windows have no console,
+/// so this is the only way to see why the app failed to start.
+fn log_error(msg: &str) {
+    use std::io::Write;
+    let path = log_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "[{}] {msg}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
+    }
+}
+
+fn install_panic_log() {
+    std::panic::set_hook(Box::new(|info| {
+        log_error(&format!("panic: {info}"));
+    }));
 }
 
 /// Appends system Unicode / emoji fonts after egui's bundled ones so symbols and
