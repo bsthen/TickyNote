@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    
+    <linearGradient id="noteGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FDE047" />
+      <stop offset="100%" stop-color="#F59E0B" />
+    </linearGradient>
+    
+    
+    <linearGradient id="foldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FEF08A" />
+      <stop offset="100%" stop-color="#FBBF24" />
+    </linearGradient>
+
+    
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000000" flood-opacity="0.22" />
+    </filter>
+  </defs>
+
+  
+  <path d="M 116 44 
+           H 396 
+           A 72 72 0 0 1 468 116 
+           V 344 
+           L 344 468 
+           H 116 
+           A 72 72 0 0 1 44 396 
+           V 116 
+           A 72 72 0 0 1 116 44 Z" fill="url(#noteGrad)" filter="url(#shadow)" />
+
+  
+  <rect x="136" y="148" width="140" height="18" rx="9" fill="#78350F" opacity="0.16" />
+  <rect x="136" y="348" width="110" height="18" rx="9" fill="#78350F" opacity="0.16" />
+
+  
+  <path d="M 154 258 L 222 324 L 362 184" fill="none" stroke="#1E293B" stroke-width="46" stroke-linecap="round" stroke-linejoin="round" />
+
+  
+  <path d="M 344 468 
+           V 392 
+           A 48 48 0 0 1 392 344 
+           H 468 
+           Z" fill="url(#foldGrad)" />
+</svg>

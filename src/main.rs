@@ -10,7 +10,8 @@ fn main() -> eframe::Result {
     let state = models::AppState::load();
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("TickyNote")
+        .with_title(concat!("TickyNote v", env!("CARGO_PKG_VERSION")))
+        .with_has_shadow(false)
         .with_inner_size(app::MINIMAL_SIZE)
         .with_min_inner_size([280.0, 360.0])
         .with_decorations(false)
@@ -18,6 +19,10 @@ fn main() -> eframe::Result {
         .with_resizable(true);
     if state.pinned {
         viewport = viewport.with_always_on_top();
+    }
+    // Window / taskbar icon from assets/logo.png.
+    if let Some(rgba) = app::logo_rgba(128) {
+        viewport = viewport.with_icon(egui::IconData { rgba, width: 128, height: 128 });
     }
 
     let options = eframe::NativeOptions {
@@ -33,7 +38,8 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             install_fonts(&cc.egui_ctx);
-            Ok(Box::new(app::StickyApp::new(state)))
+            let hwnd = native_window_handle(cc);
+            Ok(Box::new(app::StickyApp::new(state, &cc.egui_ctx, hwnd)))
         }),
     );
 
@@ -41,6 +47,21 @@ fn main() -> eframe::Result {
         log_error(&format!("startup failed: {err}"));
     }
     result
+}
+
+/// Win32 `HWND` of the window (Windows only); 0 on other platforms.
+#[cfg(windows)]
+fn native_window_handle(cc: &eframe::CreationContext<'_>) -> isize {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match cc.window_handle().map(|h| h.as_raw()) {
+        Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
+        _ => 0,
+    }
+}
+
+#[cfg(not(windows))]
+fn native_window_handle(_cc: &eframe::CreationContext<'_>) -> isize {
+    0
 }
 
 /// Path of `error.log`, next to `tasks.json`.

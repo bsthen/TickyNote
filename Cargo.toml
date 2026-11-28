@@ -1,11 +1,12 @@
 [package]
 name = "tickynote"
-version = "0.1.0"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.85"
 description = "TickyNote - a modern frameless Sticky Note & To-Do desktop app built with Rust, eframe and egui"
 license = "MIT"
 readme = "README.md"
+build = "build.rs"
 
 [dependencies]
 # OpenGL (glow) renderer instead of wgpu: works on older GPUs/drivers (e.g. Boot Camp)
@@ -25,6 +26,16 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "6"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+# PNG decoding for the window icon / title-bar logo (assets/logo.png). PNG only to stay small.
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+# Windows only: used to remove the native DWM border / corner rounding of the frameless window.
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+
+# Windows only: embeds assets/logo.ico into the .exe (Explorer / taskbar icon).
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [profile.release]
 opt-level = "z"
