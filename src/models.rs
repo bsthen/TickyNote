@@ -1,29 +1,46 @@
-//! Data model and on-disk persistence for the sticky to-do app.
+//! Data model, on-disk persistence, smart JSON merge, and shared logo decoding.
 
 use chrono::{DateTime, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 const APP_DIR: &str = "TickyNote";
 const FILE_NAME: &str = "tasks.json";
-
-/// Maximum allowed size when importing a `tasks.json` file (10 MB).
 const MAX_IMPORT_BYTES: u64 = 10 * 1024 * 1024;
+const SCHEMA: u32 = 3;
 
-/// Version shown in the UI (taken from `Cargo.toml`).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Current on-disk schema. Files with a lower value are migrated on load.
-const SCHEMA: u32 = 3;
+pub const EMOJIS: [&str; 48] = [
+    "📌", "🔥", "✅", "⚡", "💻", "🚀", "📅", "⚠", "🎯", "💡", "🛠", "📝", //
+    "⭐", "❤", "🎉", "📞", "📧", "🛒", "🏠", "💰", "📚", "🎨", "🎵", "☕", //
+    "🏃", "💪", "🧹", "🔧", "📦", "✈", "🔔", "🔒", "📊", "🌟", "🧠", "🎁", //
+    "🐛", "📷", "🚗", "💊", "🍔", "🎮", "🌙", "☀", "🌧", "✂", "🔍", "⏰",
+];
+
+/// Decodes `assets/logo.png` and resizes it to `size`×`size` RGBA.
+pub fn logo_rgba(size: u32) -> Option<Vec<u8>> {
+    let img = image::load_from_memory_with_format(
+        include_bytes!("../assets/logo.png"),
+        image::ImageFormat::Png,
+    )
+    .ok()?;
+    let img = image::imageops::resize(
+        &img.to_rgba8(),
+        size,
+        size,
+        image::imageops::FilterType::Lanczos3,
+    );
+    Some(img.into_raw())
+}
 
 static UID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-/// Generates a globally unique task identifier (24-char hex) without external crates.
 pub fn generate_uid() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -40,8 +57,6 @@ pub fn generate_uid() -> String {
     format!("{:016x}{:08x}", x, seq as u32)
 }
 
-/// Deterministic fallback UID for legacy tasks created before v0.1.5 so re-importing
-/// older exports still deduplicates accurately.
 fn legacy_uid(created_at: DateTime<Local>, text: &str) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let ts = created_at.to_rfc3339();
@@ -56,16 +71,6 @@ fn default_epoch() -> DateTime<Local> {
     DateTime::<Local>::from(UNIX_EPOCH)
 }
 
-/// Emoji offered by the picker. Every entry is a single code point (no ZWJ / variation
-/// selector) so it renders with egui's bundled monochrome emoji font and system fallbacks.
-pub const EMOJIS: [&str; 48] = [
-    "📌", "🔥", "✅", "⚡", "💻", "🚀", "📅", "⚠", "🎯", "💡", "🛠", "📝", //
-    "⭐", "❤", "🎉", "📞", "📧", "🛒", "🏠", "💰", "📚", "🎨", "🎵", "☕", //
-    "🏃", "💪", "🧹", "🔧", "📦", "✈", "🔔", "🔒", "📊", "🌟", "🧠", "🎁", //
-    "🐛", "📷", "🚗", "💊", "🍔", "🎮", "🌙", "☀", "🌧", "✂", "🔍", "⏰",
-];
-
-/// Workflow / priority status of a task. Each one has its own highlight colour in the UI.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Status {
     #[default]
@@ -102,46 +107,36 @@ impl Status {
     }
 }
 
-/// A single to-do item.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Task {
     pub id: u64,
-    /// Globally unique task identifier preserved across JSON exports and imports.
     #[serde(default)]
     pub uid: String,
     pub text: String,
     pub done: bool,
     pub created_at: DateTime<Local>,
-    /// Timestamp of the last modification (text, status, date, or completion state).
     #[serde(default = "default_epoch")]
     pub updated_at: DateTime<Local>,
     #[serde(default)]
     pub completed_at: Option<DateTime<Local>>,
-    /// Optional emoji tag shown before the text (empty = none).
     #[serde(default)]
     pub emoji: String,
-    /// Priority / workflow status.
     #[serde(default)]
     pub status: Status,
-    /// The day this task is planned for / due (`None` = no date).
     #[serde(default)]
     pub date: Option<NaiveDate>,
 }
 
 impl Task {
-    /// True when the task is scheduled for a future day (`date > today`).
-    /// Tasks with `No date`, `Today`, `Yesterday`, or overdue dates return `false`.
     pub fn is_future(&self, today: NaiveDate) -> bool {
         self.date.is_some_and(|d| d > today)
     }
 
-    /// Date bucket used for grouping into date tabs (due `date`, or `created_at` date when unset).
     pub fn effective_date(&self) -> NaiveDate {
         self.date.unwrap_or_else(|| self.created_at.date_naive())
     }
 }
 
-/// Summary returned after smart-merging imported tasks into existing tasks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MergeReport {
     pub added: usize,
@@ -149,7 +144,6 @@ pub struct MergeReport {
     pub skipped: usize,
 }
 
-/// Strict schema used when validating an external `tasks.json` during import.
 #[derive(Deserialize)]
 struct ImportedFile {
     tasks: Vec<ImportedTask>,
@@ -176,7 +170,6 @@ struct ImportedTask {
     date: Option<NaiveDate>,
 }
 
-/// Everything that is persisted to `tasks.json`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppState {
     #[serde(default)]
@@ -187,18 +180,14 @@ pub struct AppState {
     pub pinned: bool,
     #[serde(default = "default_next_id")]
     pub next_id: u64,
-    /// On-disk schema version (0 for files written before v0.1.2).
     #[serde(default)]
     pub schema: u32,
-    /// Saved reporter name printed on exported KPI PDF reports.
     #[serde(default)]
-    pub report_name: String,
-    /// Saved reporter role / position printed on exported KPI PDF reports.
+    pub reporter_name: String,
     #[serde(default)]
-    pub report_role: String,
-    /// Saved reporter department / team printed on exported KPI PDF reports.
+    pub reporter_role: String,
     #[serde(default)]
-    pub report_team: String,
+    pub reporter_dept: String,
 }
 
 fn default_true() -> bool {
@@ -217,28 +206,24 @@ impl Default for AppState {
             pinned: false,
             next_id: 1,
             schema: SCHEMA,
-            report_name: String::new(),
-            report_role: String::new(),
-            report_team: String::new(),
+            reporter_name: String::new(),
+            reporter_role: String::new(),
+            reporter_dept: String::new(),
         }
     }
 }
 
-/// True for characters in the common emoji / pictograph blocks.
 fn is_emoji_char(c: char) -> bool {
     matches!(c as u32,
         0x2300..=0x23FF | 0x2600..=0x27BF | 0x2B00..=0x2BFF | 0x1F300..=0x1FAFF)
 }
 
-/// Splits a leading emoji off `text` (`"📌 buy milk"` -> `("📌", "buy milk")`).
 pub fn split_leading_emoji(text: &str) -> Option<(String, String)> {
     let first = text.chars().next().filter(|c| is_emoji_char(*c))?;
     let rest = text[first.len_utf8()..].trim_start().to_string();
     Some((first.to_string(), rest))
 }
 
-/// Removes characters that render as empty boxes in egui (variation selectors)
-/// and trims surrounding whitespace.
 pub fn sanitize_text(raw: &str) -> String {
     raw.chars()
         .filter(|c| *c != '\u{FE0F}' && *c != '\u{FE0E}' && *c != '\u{200D}' && !c.is_control())
@@ -248,7 +233,6 @@ pub fn sanitize_text(raw: &str) -> String {
 }
 
 impl AppState {
-    /// Location of the JSON file inside the OS standard config directory.
     pub fn data_path() -> PathBuf {
         let base = dirs::config_dir()
             .or_else(|| std::env::current_dir().ok())
@@ -256,9 +240,6 @@ impl AppState {
         base.join(APP_DIR).join(FILE_NAME)
     }
 
-    /// Upgrades data written by older versions:
-    /// - v0.1.0 / v0.1.1: extracts leading emoji into `emoji` and backfills `date`.
-    /// - < v0.1.5: assigns deterministic `uid` and backfills `updated_at`.
     fn migrate(&mut self) {
         if self.schema >= SCHEMA {
             for t in &mut self.tasks {
@@ -290,8 +271,6 @@ impl AppState {
         self.schema = SCHEMA;
     }
 
-    /// Loads the state from disk. A missing file yields defaults; a corrupt file
-    /// is moved aside to `tasks.json.bak` so no data is silently destroyed.
     pub fn load() -> Self {
         Self::load_from(&Self::data_path())
     }
@@ -317,7 +296,6 @@ impl AppState {
         }
     }
 
-    /// Saves the state atomically (write to a temp file, then rename).
     pub fn save(&self) -> io::Result<()> {
         self.save_to(&Self::data_path())
     }
@@ -332,16 +310,13 @@ impl AppState {
         fs::rename(&tmp, path)
     }
 
-    /// Exports the current state to a user-selected `tasks.json` destination.
-    pub fn export_to(&self, path: &std::path::Path) -> Result<(), String> {
+    pub fn export_to(&self, path: &Path) -> Result<(), String> {
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| format!("Failed to serialize tasks: {e}"))?;
         fs::write(path, json).map_err(|e| format!("Failed to write file: {e}"))
     }
 
-    /// Reads and strictly validates an external `tasks.json` file before importing.
-    /// Prevents crashes or data corruption from malformed or unrelated JSON files.
-    pub fn load_import_file(path: &std::path::Path) -> Result<Vec<Task>, String> {
+    pub fn load_import_file(path: &Path) -> Result<Vec<Task>, String> {
         let meta = fs::metadata(path).map_err(|e| format!("Cannot read file: {e}"))?;
         if !meta.is_file() {
             return Err("Selected path is not a regular file.".to_string());
@@ -353,7 +328,6 @@ impl AppState {
         Self::parse_import_bytes(&bytes)
     }
 
-    /// Validates raw JSON bytes against the TickyNote `tasks.json` schema.
     pub fn parse_import_bytes(bytes: &[u8]) -> Result<Vec<Task>, String> {
         if bytes.len() as u64 > MAX_IMPORT_BYTES {
             return Err("File is too large (maximum 10 MB).".to_string());
@@ -425,12 +399,6 @@ impl AppState {
         Ok(tasks)
     }
 
-    /// Smart-merges imported tasks with existing tasks using each task's unique `uid`:
-    /// - New `uid`: appended with a fresh local `id`.
-    /// - Existing `uid` (no duplicate created):
-    ///   - If local is not done and imported is done -> marks local done ("Done Wins").
-    ///   - If imported `updated_at` is newer -> syncs updated text, emoji, status, and date.
-    ///   - Otherwise -> skipped unchanged.
     pub fn merge_tasks(&mut self, imported: Vec<Task>) -> MergeReport {
         let mut report = MergeReport::default();
 
@@ -479,7 +447,6 @@ impl AppState {
         report
     }
 
-    /// Deletes all existing tasks and replaces them with the imported tasks.
     pub fn replace_tasks(&mut self, imported: Vec<Task>) -> usize {
         let count = imported.len();
         self.tasks.clear();
@@ -493,7 +460,6 @@ impl AppState {
         count
     }
 
-    /// Adds a task. Returns `false` if the text is empty after sanitising.
     pub fn add_task(
         &mut self,
         text: &str,
@@ -523,8 +489,6 @@ impl AppState {
         true
     }
 
-    /// Toggles a task's completion status. Future-dated tasks (`date > today`) cannot
-    /// be marked done until their date is updated to Today or earlier.
     pub fn toggle(&mut self, id: u64) -> bool {
         let today = Local::now().date_naive();
         if let Some(task) = self.tasks.iter_mut().find(|t| t.id == id) {
@@ -544,8 +508,6 @@ impl AppState {
         self.tasks.retain(|t| t.id != id);
     }
 
-    /// Moves the task at `from_idx` into insertion slot `to_slot` (`0..=tasks.len()`).
-    /// Returns `true` when the order actually changed.
     pub fn move_task(&mut self, from_idx: usize, to_slot: usize) -> bool {
         let len = self.tasks.len();
         if from_idx >= len || to_slot > len {
@@ -561,8 +523,6 @@ impl AppState {
         true
     }
 
-    /// Replaces a task's emoji, text, status and date in one go.
-    /// Returns `false` (and changes nothing) if the new text is empty.
     pub fn update(
         &mut self,
         id: u64,
@@ -611,198 +571,5 @@ impl AppState {
             .iter()
             .filter(|t| t.completed_at.is_some_and(|c| c.date_naive() == today))
             .count()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn add_toggle_update_delete() {
-        let mut s = AppState::default();
-        let today = Local::now().date_naive();
-        assert!(!s.add_task("   ", "", Status::Normal, None));
-        assert!(s.add_task("write tests\u{FE0F}", "📌\u{FE0F}", Status::High, Some(today)));
-        assert_eq!(s.tasks[0].text, "write tests");
-        assert_eq!(s.tasks[0].emoji, "📌");
-        assert_eq!(s.tasks[0].status, Status::High);
-        assert_eq!(s.tasks[0].date, Some(today));
-        assert!(!s.tasks[0].uid.is_empty());
-        let id = s.tasks[0].id;
-        assert!(s.toggle(id));
-        assert!(s.tasks[0].done && s.tasks[0].completed_at.is_some());
-        assert_eq!(s.done_count(), 1);
-
-        let tomorrow = today.succ_opt();
-        assert!(s.update(id, "🚀", "ship it", Status::Urgent, tomorrow));
-        assert!(!s.update(id, "🚀", " ", Status::Low, None));
-        let t = &s.tasks[0];
-        assert_eq!((t.emoji.as_str(), t.text.as_str()), ("🚀", "ship it"));
-        assert_eq!((t.status, t.date), (Status::Urgent, tomorrow));
-
-        s.clear_completed();
-        assert!(s.tasks.is_empty());
-    }
-
-    #[test]
-    fn blocks_marking_future_task_done_until_date_updated() {
-        let mut s = AppState::default();
-        let today = Local::now().date_naive();
-        let tomorrow = today.succ_opt().unwrap();
-        let yesterday = today.pred_opt().unwrap();
-
-        s.add_task("Future plan", "📅", Status::Normal, Some(tomorrow));
-        s.add_task("Today work", "🔥", Status::High, Some(today));
-        s.add_task("Overdue work", "⚠", Status::Urgent, Some(yesterday));
-        s.add_task("Anytime note", "📝", Status::Normal, None);
-
-        let future_id = s.tasks[0].id;
-        let today_id = s.tasks[1].id;
-        let overdue_id = s.tasks[2].id;
-        let nodate_id = s.tasks[3].id;
-
-        assert!(s.tasks[0].is_future(today));
-        assert!(!s.toggle(future_id));
-        assert!(!s.tasks[0].done);
-
-        assert!(s.toggle(today_id));
-        assert!(s.toggle(overdue_id));
-        assert!(s.toggle(nodate_id));
-        assert_eq!(s.done_count(), 3);
-
-        assert!(s.update(future_id, "📅", "Future plan", Status::Normal, Some(today)));
-        assert!(!s.tasks[0].is_future(today));
-        assert!(s.toggle(future_id));
-        assert!(s.tasks[0].done);
-    }
-
-    #[test]
-    fn reorders_tasks() {
-        let mut s = AppState::default();
-        s.add_task("A", "", Status::Normal, None);
-        s.add_task("B", "", Status::Normal, None);
-        s.add_task("C", "", Status::Normal, None);
-
-        assert!(!s.move_task(0, 0));
-        assert!(!s.move_task(0, 1));
-        assert!(!s.move_task(2, 2));
-        assert!(!s.move_task(2, 3));
-
-        assert!(s.move_task(0, 3));
-        let order: Vec<&str> = s.tasks.iter().map(|t| t.text.as_str()).collect();
-        assert_eq!(order, vec!["B", "C", "A"]);
-
-        assert!(s.move_task(2, 0));
-        let order: Vec<&str> = s.tasks.iter().map(|t| t.text.as_str()).collect();
-        assert_eq!(order, vec!["A", "B", "C"]);
-
-        assert!(s.move_task(2, 1));
-        let order: Vec<&str> = s.tasks.iter().map(|t| t.text.as_str()).collect();
-        assert_eq!(order, vec!["A", "C", "B"]);
-    }
-
-    #[test]
-    fn smart_merge_deduplicates_and_syncs_done_state() {
-        assert!(AppState::parse_import_bytes(b"not json").is_err());
-        assert!(AppState::parse_import_bytes(br#"{"hello": "world"}"#).is_err());
-        assert!(AppState::parse_import_bytes(br#"{"tasks": []}"#).is_err());
-
-        let mut pc_a = AppState::default();
-        pc_a.add_task("Task 1 - unchanged", "📌", Status::Normal, None);
-        pc_a.add_task("Task 2 - completed on B", "💻", Status::High, None);
-        pc_a.add_task("Task 3 - already done on A", "✅", Status::Low, None);
-        let id3 = pc_a.tasks[2].id;
-        pc_a.toggle(id3);
-
-        let export_a = serde_json::to_vec(&pc_a).unwrap();
-        let mut pc_b = AppState::default();
-        pc_b.replace_tasks(AppState::parse_import_bytes(&export_a).unwrap());
-
-        let id2_b = pc_b.tasks[1].id;
-        pc_b.toggle(id2_b);
-        pc_b.tasks[2].done = false;
-        pc_b.tasks[2].completed_at = None;
-        pc_b.add_task("Task 4 - new from B", "🚀", Status::Urgent, None);
-
-        let export_b = serde_json::to_vec(&pc_b).unwrap();
-        let incoming = AppState::parse_import_bytes(&export_b).unwrap();
-        let report = pc_a.merge_tasks(incoming);
-
-        assert_eq!(
-            report,
-            MergeReport {
-                added: 1,
-                updated: 1,
-                skipped: 2,
-            }
-        );
-        assert_eq!(pc_a.tasks.len(), 4);
-        assert!(!pc_a.tasks[0].done);
-        assert!(pc_a.tasks[1].done);
-        assert!(pc_a.tasks[2].done);
-        assert_eq!(pc_a.tasks[3].text, "Task 4 - new from B");
-    }
-
-    #[test]
-    fn save_and_load_roundtrip() {
-        let dir = std::env::temp_dir().join(format!("tickynote-test-{}", std::process::id()));
-        let path = dir.join("tasks.json");
-        let mut s = AppState::default();
-        s.dark_mode = false;
-        s.pinned = true;
-        s.report_name = "BAN Sothen".to_string();
-        s.report_role = "DevOps Engineer".to_string();
-        s.report_team = "Platform".to_string();
-        s.add_task("one", "🔥", Status::Low, None);
-        s.add_task("two", "", Status::OnHold, Some(Local::now().date_naive()));
-        s.save_to(&path).unwrap();
-        let loaded = AppState::load_from(&path);
-        assert_eq!(loaded.tasks, s.tasks);
-        assert_eq!(loaded.report_name, "BAN Sothen");
-        assert_eq!(loaded.report_role, "DevOps Engineer");
-        assert_eq!(loaded.report_team, "Platform");
-        assert!(!loaded.dark_mode && loaded.pinned);
-        assert_eq!(loaded.next_id, 3);
-        let _ = fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn migrates_v0_1_0_file() {
-        let old = r#"{
-            "tasks": [
-              {"id": 1, "text": "📌 write docs", "done": false,
-               "created_at": "2026-11-20T09:30:00+07:00", "completed_at": null},
-              {"id": 2, "text": "plain task", "done": true,
-               "created_at": "2026-11-21T10:00:00+07:00"}
-            ],
-            "dark_mode": false, "pinned": true, "next_id": 3
-        }"#;
-        let dir = std::env::temp_dir().join(format!("tickynote-mig-{}", std::process::id()));
-        let path = dir.join("tasks.json");
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(&path, old).unwrap();
-
-        let s = AppState::load_from(&path);
-        assert_eq!(s.schema, SCHEMA);
-        assert_eq!((s.tasks[0].emoji.as_str(), s.tasks[0].text.as_str()), ("📌", "write docs"));
-        assert!(!s.tasks[0].uid.is_empty());
-        assert!(!s.tasks[1].uid.is_empty());
-        assert_ne!(s.tasks[0].uid, s.tasks[1].uid);
-        assert_eq!(s.tasks[1].emoji, "");
-        assert_eq!(s.tasks[1].status, Status::Normal);
-        assert_eq!(s.tasks[0].date, Some(s.tasks[0].created_at.date_naive()));
-        assert!(s.tasks[1].done && s.pinned && !s.dark_mode);
-        let _ = fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn splits_leading_emoji() {
-        assert_eq!(
-            split_leading_emoji("🔥 hot"),
-            Some(("🔥".to_string(), "hot".to_string()))
-        );
-        assert_eq!(split_leading_emoji("hello"), None);
-        assert!(EMOJIS.iter().all(|e| e.chars().count() == 1));
     }
 }

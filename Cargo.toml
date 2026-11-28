@@ -1,6 +1,6 @@
 [package]
 name = "tickynote"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 rust-version = "1.85"
 authors = ["BAN Sothen <bsthen@users.noreply.github.com>"]
@@ -14,8 +14,6 @@ readme = "README.md"
 build = "build.rs"
 
 [dependencies]
-# OpenGL (glow) renderer instead of wgpu: works on older GPUs/drivers (e.g. Boot Camp)
-# where DirectX 12 / Vulkan initialisation fails silently, and gives proper window transparency.
 eframe = { version = "0.37", default-features = false, features = [
     "accesskit",
     "clipboard",
@@ -31,22 +29,18 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "6"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
-# PNG decoding for the window icon / title-bar logo (assets/logo.png). PNG only to stay small.
 image = { version = "0.25", default-features = false, features = ["png"] }
-# Native OS file open/save dialogs (Win32 on Windows, Cocoa on macOS, GTK3 on Linux).
 rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
+flate2 = "1"
+fontdue = "0.9"
 
-# Windows only: used to remove the native DWM border / corner rounding of the frameless window.
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
 
-# Windows only: embeds assets/logo.ico and version metadata into the .exe.
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
 
 [profile.release]
-# Standard speed optimization produces clean, recognizable machine code and avoids
-# false-positive heuristic flags caused by aggressive size-packing (`opt-level = "z"`).
 opt-level = 3
 lto = "thin"
 strip = "debuginfo"

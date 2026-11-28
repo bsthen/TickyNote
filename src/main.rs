@@ -1,8 +1,9 @@
 // Hide the console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod app;
 mod models;
+mod report;
+mod ui;
 
 use eframe::egui;
 
@@ -12,7 +13,7 @@ fn main() -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(concat!("TickyNote v", env!("CARGO_PKG_VERSION")))
         .with_has_shadow(false)
-        .with_inner_size(app::MINIMAL_SIZE)
+        .with_inner_size(ui::MINIMAL_SIZE)
         .with_min_inner_size([280.0, 360.0])
         .with_decorations(false)
         .with_transparent(true)
@@ -20,8 +21,7 @@ fn main() -> eframe::Result {
     if state.pinned {
         viewport = viewport.with_always_on_top();
     }
-    // Window / taskbar icon from assets/logo.png.
-    if let Some(rgba) = app::logo_rgba(128) {
+    if let Some(rgba) = models::logo_rgba(128) {
         viewport = viewport.with_icon(egui::IconData { rgba, width: 128, height: 128 });
     }
 
@@ -39,7 +39,7 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             install_fonts(&cc.egui_ctx);
             let hwnd = native_window_handle(cc);
-            Ok(Box::new(app::StickyApp::new(state, &cc.egui_ctx, hwnd)))
+            Ok(Box::new(ui::StickyApp::new(state, &cc.egui_ctx, hwnd)))
         }),
     );
 
@@ -49,7 +49,6 @@ fn main() -> eframe::Result {
     result
 }
 
-/// Win32 `HWND` of the window (Windows only); 0 on other platforms.
 #[cfg(windows)]
 fn native_window_handle(cc: &eframe::CreationContext<'_>) -> isize {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -64,15 +63,12 @@ fn native_window_handle(_cc: &eframe::CreationContext<'_>) -> isize {
     0
 }
 
-/// Path of `error.log`, next to `tasks.json`.
 fn log_path() -> std::path::PathBuf {
     let mut p = models::AppState::data_path();
     p.set_file_name("error.log");
     p
 }
 
-/// Appends a line to `error.log`. Release builds on Windows have no console,
-/// so this is the only way to see why the app failed to start.
 fn log_error(msg: &str) {
     use std::io::Write;
     let path = log_path();
@@ -90,9 +86,6 @@ fn install_panic_log() {
     }));
 }
 
-/// Appends system Unicode / emoji fonts after egui's bundled ones so symbols and
-/// emoji never fall back to empty boxes. Only outline (monochrome) fonts are used
-/// because egui cannot rasterise colour bitmap emoji fonts.
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
 
@@ -103,7 +96,7 @@ fn install_fonts(ctx: &egui::Context) {
         // macOS
         "/System/Library/Fonts/Apple Symbols.ttf",
         "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-        // Linux (common distro locations)
+        // Linux
         "/usr/share/fonts/truetype/noto/NotoEmoji-Regular.ttf",
         "/usr/share/fonts/noto/NotoEmoji-Regular.ttf",
         "/usr/share/fonts/google-noto/NotoEmoji-Regular.ttf",
