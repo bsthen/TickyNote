@@ -53,10 +53,26 @@ Pre-built binaries for **Windows**, **macOS**, and **Linux** are available on th
 | **macOS** | Intel (`x86_64`) | `.dmg` or `.zip` (`TickyNote.app`) |
 | **Linux** | 64-bit (`x86_64`) | `tickynote` binary or `.tar.gz` |
 
-### Platform Notes
-- **Windows:** No installation required. Run `TickyNote.exe` directly. To launch automatically on startup, press `Win + R`, run `shell:startup`, and place a shortcut to `TickyNote.exe` inside.
-- **macOS:** The app is ad-hoc signed. On first launch, right-click `TickyNote.app` and select **Open**.
-- **Linux:** Make the binary executable before running: `chmod +x tickynote && ./tickynote`.
+### Platform Setup & First Launch
+
+- **Windows:**
+  No installation required—run `TickyNote.exe` directly. To launch automatically on startup, press `Win + R`, run `shell:startup`, and place a shortcut to `TickyNote.exe` inside.
+
+- **macOS (Apple Silicon & Intel):**
+  Because the app is ad-hoc signed (not notarized with a paid Apple Developer ID), macOS Gatekeeper will block it on first launch with a *"damaged and can't be opened"* or *"unidentified developer"* warning.
+  1. Download the `.dmg` (or extract the `.zip`) and drag **`TickyNote.app`** into your **`/Applications`** folder.
+  2. Open **Terminal** and run the following command to clear the quarantine flag and refresh the Dock icon:
+     ```bash
+     xattr -cr /Applications/TickyNote.app && killall Dock
+     ```
+  3. Launch **TickyNote** normally from Spotlight, Launchpad, or `/Applications`.
+
+- **Linux:**
+  Make the downloaded binary executable before running (built on Ubuntu 22.04 LTS for `glibc >= 2.35`):
+  ```bash
+  chmod +x tickynote-x86_64-unknown-linux-gnu
+  ./tickynote-x86_64-unknown-linux-gnu
+  ```
 
 ## Building from Source
 
