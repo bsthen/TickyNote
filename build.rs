@@ -1,10 +1,14 @@
-//! Embeds `assets/logo.ico` and Windows version metadata into the Windows executable.
-//! No-op on other platforms. A failure here never breaks the build: the app simply
-//! keeps the default icon.
+//! Compiles `ui/app.slint` with the OS-native style and embeds `assets/logo.ico`
+//! plus Windows version metadata into the Windows executable.
+//! Resource embedding is a no-op on other platforms and never breaks the build.
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/logo.ico");
     println!("cargo:rerun-if-changed=build.rs");
+
+    let config = slint_build::CompilerConfiguration::new().with_style("native".into());
+    slint_build::compile_with_config("ui/app.slint", config)
+        .expect("Failed to compile Slint UI (ui/app.slint)");
 
     #[cfg(windows)]
     {
@@ -13,7 +17,7 @@ fn main() {
         res.set("ProductName", "TickyNote");
         res.set(
             "FileDescription",
-            "TickyNote - Lightweight Frameless Sticky Note & To-Do List",
+            "TickyNote - Lightweight Native Sticky Note & To-Do List",
         );
         res.set("OriginalFilename", "TickyNote.exe");
         res.set("InternalName", "tickynote");

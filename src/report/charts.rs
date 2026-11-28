@@ -1,8 +1,9 @@
-//! KPI summary cards, Donut status chart, and Daily Productivity dual-bar chart.
+//! Vector KPI summary cards, Donut status chart, and Daily Productivity dual-bar chart.
 
 use super::{
-    canvas::{
-        Canvas, Rgba, ACCENT_GOLD, BLUE, BORDER_LIGHT, CARD_BG, GREEN, INK_DARK, INK_MUTED,
+    fonts::FontBook,
+    pdf::{
+        Rgba, VectorPage, ACCENT_GOLD, BLUE, BORDER_LIGHT, CARD_BG, GREEN, INK_DARK, INK_MUTED,
         ORANGE, PURPLE, RED, SLATE,
     },
     ReportPeriod,
@@ -11,8 +12,10 @@ use crate::models::{Status, Task};
 use chrono::{Datelike, Duration, NaiveDate};
 use std::collections::BTreeMap;
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_kpi_cards(
-    c: &mut Canvas,
+    p: &mut VectorPage,
+    fonts: &mut FontBook,
     margin_x: f32,
     content_w: f32,
     y: f32,
@@ -22,9 +25,9 @@ pub fn draw_kpi_cards(
     active: usize,
     overdue_urgent: usize,
 ) -> f32 {
-    let gap = 16.0;
+    let gap = 10.0;
     let card_w = (content_w - gap * 3.0) / 4.0;
-    let card_h = 104.0;
+    let card_h = 62.0;
     let comp_pct = if total == 0 {
         0
     } else {
@@ -48,7 +51,7 @@ pub fn draw_kpi_cards(
             if done == 0 {
                 "No completed tasks yet".to_string()
             } else {
-                "Completed on or before due".to_string()
+                "On or before due date".to_string()
             },
             BLUE,
         ),
@@ -61,46 +64,49 @@ pub fn draw_kpi_cards(
         (
             "OVERDUE / URGENT",
             overdue_urgent.to_string(),
-            "Needs immediate attention".to_string(),
+            "Needs immediate focus".to_string(),
             if overdue_urgent > 0 { RED } else { SLATE },
         ),
     ];
 
     for (i, (title, big_val, sub, accent)) in cards.iter().enumerate() {
         let cx = margin_x + (card_w + gap) * i as f32;
-        c.fill_rounded_rect(cx, y, card_w, card_h, 10.0, CARD_BG);
-        c.stroke_rounded_rect(cx, y, card_w, card_h, 10.0, 1.5, BORDER_LIGHT);
-        c.fill_rounded_rect(cx + 14.0, y + 14.0, 4.0, card_h - 28.0, 2.0, *accent);
+        p.fill_rounded_rect(cx, y, card_w, card_h, 6.0, CARD_BG);
+        p.stroke_rounded_rect(cx, y, card_w, card_h, 6.0, 0.8, BORDER_LIGHT);
+        p.fill_rounded_rect(cx + 8.0, y + 9.0, 2.5, card_h - 18.0, 1.2, *accent);
 
-        c.draw_text(
+        p.draw_text(
+            fonts,
             title,
-            cx + 28.0,
-            y + 14.0,
-            card_w - 36.0,
-            11.0,
-            14.0,
+            cx + 16.0,
+            y + 8.0,
+            card_w - 20.0,
+            6.5,
+            9.0,
             true,
             INK_MUTED,
             true,
         );
-        c.draw_text(
+        p.draw_text(
+            fonts,
             big_val,
-            cx + 28.0,
-            y + 34.0,
-            card_w - 36.0,
-            28.0,
-            34.0,
+            cx + 16.0,
+            y + 20.0,
+            card_w - 20.0,
+            18.0,
+            22.0,
             true,
             INK_DARK,
             true,
         );
-        c.draw_text(
+        p.draw_text(
+            fonts,
             sub,
-            cx + 28.0,
-            y + 74.0,
-            card_w - 36.0,
-            11.5,
-            15.0,
+            cx + 16.0,
+            y + 44.0,
+            card_w - 20.0,
+            7.0,
+            10.0,
             false,
             INK_MUTED,
             true,
@@ -110,8 +116,10 @@ pub fn draw_kpi_cards(
     y + card_h
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_charts_section(
-    c: &mut Canvas,
+    p: &mut VectorPage,
+    fonts: &mut FontBook,
     margin_x: f32,
     content_w: f32,
     y: f32,
@@ -119,21 +127,22 @@ pub fn draw_charts_section(
     period: ReportPeriod,
     today: NaiveDate,
 ) -> f32 {
-    let gap = 18.0;
-    let left_w = (content_w - gap) * 0.44;
+    let gap = 12.0;
+    let left_w = (content_w - gap) * 0.45;
     let right_w = content_w - gap - left_w;
-    let box_h = 268.0;
+    let box_h = 164.0;
 
     // ── Left Card: Task Breakdown Donut Chart ──
-    c.fill_rounded_rect(margin_x, y, left_w, box_h, 12.0, CARD_BG);
-    c.stroke_rounded_rect(margin_x, y, left_w, box_h, 12.0, 1.5, BORDER_LIGHT);
-    c.draw_text(
+    p.fill_rounded_rect(margin_x, y, left_w, box_h, 7.0, CARD_BG);
+    p.stroke_rounded_rect(margin_x, y, left_w, box_h, 7.0, 0.8, BORDER_LIGHT);
+    p.draw_text(
+        fonts,
         "TASK BREAKDOWN",
-        margin_x + 20.0,
-        y + 16.0,
-        left_w - 40.0,
-        13.0,
-        18.0,
+        margin_x + 12.0,
+        y + 10.0,
+        left_w - 24.0,
+        8.5,
+        11.0,
         true,
         INK_DARK,
         true,
@@ -168,13 +177,13 @@ pub fn draw_charts_section(
     ];
 
     let total = tasks.len().max(1);
-    let donut_cx = margin_x + 112.0;
-    let donut_cy = y + 150.0;
-    let outer_r = 76.0;
-    let inner_r = 46.0;
+    let donut_cx = margin_x + 64.0;
+    let donut_cy = y + 92.0;
+    let outer_r = 45.0;
+    let inner_r = 27.0;
 
     if tasks.is_empty() {
-        c.fill_donut_arc(
+        p.fill_donut_arc(
             donut_cx,
             donut_cy,
             inner_r,
@@ -190,7 +199,7 @@ pub fn draw_charts_section(
                 continue;
             }
             let sweep = (*count as f32 / total as f32) * std::f32::consts::TAU;
-            c.fill_donut_arc(donut_cx, donut_cy, inner_r, outer_r, angle, angle + sweep, *col);
+            p.fill_donut_arc(donut_cx, donut_cy, inner_r, outer_r, angle, angle + sweep, *col);
             angle += sweep;
         }
     }
@@ -200,66 +209,92 @@ pub fn draw_charts_section(
     } else {
         ((done_cnt as f32 / tasks.len() as f32) * 100.0).round() as usize
     };
-    c.draw_text_centered(
+    p.draw_text_centered(
+        fonts,
         &format!("{pct}%"),
         donut_cx,
-        donut_cy - 14.0,
-        80.0,
-        19.0,
-        22.0,
+        donut_cy - 8.5,
+        48.0,
+        12.0,
+        14.0,
         true,
         INK_DARK,
     );
-    c.draw_text_centered(
+    p.draw_text_centered(
+        fonts,
         "DONE",
         donut_cx,
-        donut_cy + 8.0,
-        70.0,
-        10.0,
-        13.0,
+        donut_cy + 5.0,
+        42.0,
+        6.5,
+        8.5,
         true,
         INK_MUTED,
     );
 
-    let leg_x = margin_x + 212.0;
-    let mut leg_y = y + 62.0;
+    let leg_x = margin_x + 122.0;
+    let mut leg_y = y + 38.0;
     for (label, count, col) in &segments {
-        c.fill_rounded_rect(leg_x, leg_y + 3.0, 12.0, 12.0, 3.0, *col);
-        c.draw_text(
+        p.fill_rounded_rect(leg_x, leg_y + 1.5, 7.5, 7.5, 1.8, *col);
+        p.draw_text(
+            fonts,
             &format!("{label}: {count}"),
-            leg_x + 20.0,
+            leg_x + 12.0,
             leg_y,
-            left_w - 224.0,
-            12.5,
-            18.0,
+            left_w - 138.0,
+            7.8,
+            11.0,
             false,
             INK_DARK,
             true,
         );
-        leg_y += 32.0;
+        leg_y += 20.0;
     }
 
     // ── Right Card: Daily Productivity Bar Chart ──
     let rx = margin_x + left_w + gap;
-    c.fill_rounded_rect(rx, y, right_w, box_h, 12.0, CARD_BG);
-    c.stroke_rounded_rect(rx, y, right_w, box_h, 12.0, 1.5, BORDER_LIGHT);
-    c.draw_text(
+    p.fill_rounded_rect(rx, y, right_w, box_h, 7.0, CARD_BG);
+    p.stroke_rounded_rect(rx, y, right_w, box_h, 7.0, 0.8, BORDER_LIGHT);
+    p.draw_text(
+        fonts,
         "DAILY PRODUCTIVITY",
-        rx + 20.0,
-        y + 16.0,
-        right_w - 220.0,
-        13.0,
-        18.0,
+        rx + 12.0,
+        y + 10.0,
+        right_w - 130.0,
+        8.5,
+        11.0,
         true,
         INK_DARK,
         true,
     );
 
-    let bleg_x = rx + right_w - 196.0;
-    c.fill_rounded_rect(bleg_x, y + 20.0, 11.0, 11.0, 2.5, SLATE);
-    c.draw_text("Assigned", bleg_x + 16.0, y + 17.0, 75.0, 12.0, 15.0, false, INK_MUTED, true);
-    c.fill_rounded_rect(bleg_x + 96.0, y + 20.0, 11.0, 11.0, 2.5, GREEN);
-    c.draw_text("Completed", bleg_x + 112.0, y + 17.0, 80.0, 12.0, 15.0, false, INK_MUTED, true);
+    let bleg_x = rx + right_w - 116.0;
+    p.fill_rounded_rect(bleg_x, y + 12.0, 7.0, 7.0, 1.5, SLATE);
+    p.draw_text(
+        fonts,
+        "Assigned",
+        bleg_x + 10.0,
+        y + 10.5,
+        45.0,
+        7.5,
+        10.0,
+        false,
+        INK_MUTED,
+        true,
+    );
+    p.fill_rounded_rect(bleg_x + 56.0, y + 12.0, 7.0, 7.0, 1.5, GREEN);
+    p.draw_text(
+        fonts,
+        "Completed",
+        bleg_x + 66.0,
+        y + 10.5,
+        48.0,
+        7.5,
+        10.0,
+        false,
+        INK_MUTED,
+        true,
+    );
 
     let buckets = build_daily_buckets(tasks, period, today);
     let max_val = buckets
@@ -269,24 +304,25 @@ pub fn draw_charts_section(
         .unwrap_or(1)
         .max(1);
 
-    let plot_x = rx + 46.0;
-    let plot_y = y + 68.0;
-    let plot_w = right_w - 66.0;
-    let plot_h = 164.0;
+    let plot_x = rx + 28.0;
+    let plot_y = y + 40.0;
+    let plot_w = right_w - 40.0;
+    let plot_h = 100.0;
 
     let grid_steps = 4usize;
     for s in 0..=grid_steps {
         let frac = s as f32 / grid_steps as f32;
         let gy = plot_y + plot_h * (1.0 - frac);
-        c.draw_line(plot_x, gy, plot_x + plot_w, gy, 1.0, BORDER_LIGHT);
+        p.draw_line(plot_x, gy, plot_x + plot_w, gy, 0.6, BORDER_LIGHT);
         let tick_val = ((max_val as f32) * frac).round() as usize;
-        c.draw_text_right(
+        p.draw_text_right(
+            fonts,
             &tick_val.to_string(),
-            plot_x - 8.0,
-            gy - 7.0,
-            34.0,
-            11.0,
-            14.0,
+            plot_x - 5.0,
+            gy - 4.5,
+            20.0,
+            7.0,
+            9.0,
             false,
             INK_MUTED,
         );
@@ -294,43 +330,44 @@ pub fn draw_charts_section(
 
     let n = buckets.len().max(1);
     let slot_w = plot_w / n as f32;
-    let bar_w = (slot_w * 0.28).clamp(8.0, 22.0);
-    let pair_gap = 4.0;
+    let bar_w = (slot_w * 0.28).clamp(5.0, 14.0);
+    let pair_gap = 2.5;
 
     for (i, (day_lbl, assigned, done_cnt)) in buckets.iter().enumerate() {
         let center_x = plot_x + slot_w * (i as f32 + 0.5);
 
         let ah = (*assigned as f32 / max_val as f32) * plot_h;
-        if ah > 0.5 {
-            c.fill_rounded_rect(
+        if ah > 0.3 {
+            p.fill_rounded_rect(
                 center_x - bar_w - pair_gap * 0.5,
                 plot_y + plot_h - ah,
                 bar_w,
                 ah,
-                3.0,
+                2.0,
                 SLATE,
             );
         }
 
         let dh = (*done_cnt as f32 / max_val as f32) * plot_h;
-        if dh > 0.5 {
-            c.fill_rounded_rect(
+        if dh > 0.3 {
+            p.fill_rounded_rect(
                 center_x + pair_gap * 0.5,
                 plot_y + plot_h - dh,
                 bar_w,
                 dh,
-                3.0,
+                2.0,
                 GREEN,
             );
         }
 
-        c.draw_text_centered(
+        p.draw_text_centered(
+            fonts,
             day_lbl,
             center_x,
-            plot_y + plot_h + 8.0,
-            slot_w + 6.0,
-            11.5,
-            15.0,
+            plot_y + plot_h + 5.0,
+            slot_w + 4.0,
+            7.2,
+            9.5,
             false,
             INK_MUTED,
         );

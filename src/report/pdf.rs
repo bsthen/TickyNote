@@ -1,70 +1,607 @@
-//! Pure-Rust PDF 1.4 multi-page serializer using FlateDecode RGB XObjects.
+//! True Vector PDF 1.4 page builder & multi-page document serializer (A4: 595.28 × 841.89 pt).
 
-pub const PAGE_W: u32 = 1240;
-pub const PAGE_H: u32 = 1754;
-const PDF_PT_W: f32 = 595.28;
-const PDF_PT_H: f32 = 841.89;
+use super::fonts::FontBook;
+use flate2::{write::ZlibEncoder, Compression};
+use std::{fmt::Write as FmtWrite, io::Write as IoWrite};
 
-pub fn assemble_pdf(flate_pages: &[Vec<u8>]) -> Vec<u8> {
-    let n = flate_pages.len();
-    let total_objs = 2 + n * 3;
-    let mut out = Vec::with_capacity(flate_pages.iter().map(|p| p.len()).sum::<usize>() + 2048);
-    let mut offsets = vec![0usize; total_objs + 1];
+pub const PAGE_W: f32 = 595.28;
+pub const PAGE_H: f32 = 841.89;
+
+pub type Rgba = (u8, u8, u8, u8);
+pub type Rgb = (u8, u8, u8);
+
+pub const INK_DARK: Rgb = (24, 31, 42);
+pub const INK_MUTED: Rgb = (100, 112, 128);
+pub const CARD_BG: Rgba = (248, 250, 252, 255);
+pub const BORDER_LIGHT: Rgba = (224, 230, 238, 255);
+
+pub const ACCENT_GOLD: Rgba = (234, 179, 8, 255);
+pub const GREEN: Rgba = (22, 163, 74, 255);
+pub const BLUE: Rgba = (37, 99, 235, 255);
+pub const ORANGE: Rgba = (234, 88, 12, 255);
+pub const RED: Rgba = (220, 38, 38, 255);
+pub const PURPLE: Rgba = (124, 58, 237, 255);
+pub const SLATE: Rgba = (148, 163, 184, 255);
+
+pub struct VectorPage {
+    ops: String,
+    pub uses_logo: bool,
+}
+
+impl VectorPage {
+    pub fn new() -> Self {
+        Self {
+            ops: String::with_capacity(16 * 1024),
+            uses_logo: false,
+        }
+    }
+
+    fn set_fill_rgba(&mut self, c: Rgba) {
+        let (r, g, b) = blend_on_white(c);
+        let _ = writeln!(
+            self.ops,
+            "{:.4} {:.4} {:.4} rg",
+            r as f32 / 255.0,
+            g as f32 / 255.0,
+            b as f32 / 255.0
+        );
+    }
+
+    fn set_stroke_rgba(&mut self, c: Rgba) {
+        let (r, g, b) = blend_on_white(c);
+        let _ = writeln!(
+            self.ops,
+            "{:.4} {:.4} {:.4} RG",
+            r as f32 / 255.0,
+            g as f32 / 255.0,
+            b as f32 / 255.0
+        );
+    }
+
+    pub fn draw_logo(&mut self, x: f32, y: f32, size: f32) {
+        self.uses_logo = true;
+        let py = PAGE_H - y - size;
+        let _ = writeln!(self.ops, "q {size:.2} 0 0 {size:.2} {x:.2} {py:.2} cm /Im0 Do Q");
+    }
+
+    pub fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Rgba) {
+        self.set_fill_rgba(c);
+        let py = PAGE_H - y - h;
+        let _ = writeln!(self.ops, "{x:.2} {py:.2} {w:.2} {h:.2} re f");
+    }
+
+    pub fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Rgba) {
+        self.set_fill_rgba(c);
+        self.rounded_rect_path(x, y, w, h, r);
+        self.ops.push_str("h f\n");
+    }
+
+    pub fn stroke_rounded_rect(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        thickness: f32,
+        c: Rgba,
+    ) {
+        self.set_stroke_rgba(c);
+        let _ = writeln!(self.ops, "{thickness:.2} w");
+        self.rounded_rect_path(x, y, w, h, r);
+        self.ops.push_str("h S\n");
+    }
+
+    fn rounded_rect_path(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32) {
+        let r = r.min(w * 0.5).min(h * 0.5);
+        let k = 0.552_284_8 * r;
+        let left = x;
+        let right = x + w;
+        let top = PAGE_H - y;
+        let bottom = PAGE_H - (y + h);
+
+        let _ = writeln!(self.ops, "{:.2} {:.2} m", left + r, top);
+        let _ = writeln!(self.ops, "{:.2} {:.2} l", right - r, top);
+        let _ = writeln!(
+            self.ops,
+            "{:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c",
+            right - r + k,
+            top,
+            right,
+            top - r + k,
+            right,
+            top - r
+        );
+        let _ = writeln!(self.ops, "{:.2} {:.2} l", right, bottom + r);
+        let _ = writeln!(
+            self.ops,
+            "{:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c",
+            right,
+            bottom + r - k,
+            right - r + k,
+            bottom,
+            right - r,
+            bottom
+        );
+        let _ = writeln!(self.ops, "{:.2} {:.2} l", left + r, bottom);
+        let _ = writeln!(
+            self.ops,
+            "{:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c",
+            left + r - k,
+            bottom,
+            left,
+            bottom + r - k,
+            left,
+            bottom + r
+        );
+        let _ = writeln!(self.ops, "{:.2} {:.2} l", left, top - r);
+        let _ = writeln!(
+            self.ops,
+            "{:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c",
+            left,
+            top - r + k,
+            left + r - k,
+            top,
+            left + r,
+            top
+        );
+    }
+
+    pub fn draw_line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, thickness: f32, c: Rgba) {
+        self.set_stroke_rgba(c);
+        let py0 = PAGE_H - y0;
+        let py1 = PAGE_H - y1;
+        let _ = writeln!(self.ops, "{thickness:.2} w {x0:.2} {py0:.2} m {x1:.2} {py1:.2} l S");
+    }
+
+    /// Draws a pure vector annular (donut) ring sector using cubic Bezier circle approximations.
+    pub fn fill_donut_arc(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        inner_r: f32,
+        outer_r: f32,
+        start_angle: f32,
+        end_angle: f32,
+        c: Rgba,
+    ) {
+        let sweep = end_angle - start_angle;
+        if sweep <= 0.001 {
+            return;
+        }
+        self.set_fill_rgba(c);
+        let py_c = PAGE_H - cy;
+
+        // Convert top-down clockwise angles to PDF counter-clockwise angles
+        let pa0 = -start_angle;
+        let pa1 = -end_angle;
+
+        let ox0 = cx + outer_r * pa0.cos();
+        let oy0 = py_c + outer_r * pa0.sin();
+        let _ = writeln!(self.ops, "{ox0:.3} {oy0:.3} m");
+
+        self.append_bezier_arc(cx, py_c, outer_r, pa0, pa1);
+
+        let ix1 = cx + inner_r * pa1.cos();
+        let iy1 = py_c + inner_r * pa1.sin();
+        let _ = writeln!(self.ops, "{ix1:.3} {iy1:.3} l");
+
+        self.append_bezier_arc(cx, py_c, inner_r, pa1, pa0);
+        self.ops.push_str("h f\n");
+    }
+
+    fn append_bezier_arc(&mut self, cx: f32, cy: f32, r: f32, a0: f32, a1: f32) {
+        let total = a1 - a0;
+        let steps = ((total.abs() / std::f32::consts::FRAC_PI_2).ceil() as usize).max(1);
+        let dt = total / steps as f32;
+        let alpha = (4.0 / 3.0) * (dt * 0.25).tan();
+
+        for s in 0..steps {
+            let t0 = a0 + dt * s as f32;
+            let t1 = t0 + dt;
+
+            let p0x = cx + r * t0.cos();
+            let p0y = cy + r * t0.sin();
+            let p1x = p0x - alpha * r * t0.sin();
+            let p1y = p0y + alpha * r * t0.cos();
+
+            let p3x = cx + r * t1.cos();
+            let p3y = cy + r * t1.sin();
+            let p2x = p3x + alpha * r * t1.sin();
+            let p2y = p3y - alpha * r * t1.cos();
+
+            let _ = writeln!(
+                self.ops,
+                "{p1x:.3} {p1y:.3} {p2x:.3} {p2y:.3} {p3x:.3} {p3y:.3} c"
+            );
+        }
+    }
+
+    /// Measures or draws selectable Unicode text (`BT ... ET`) with automatic word/character wrapping.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_text(
+        &mut self,
+        fonts: &mut FontBook,
+        text: &str,
+        x: f32,
+        y: f32,
+        max_w: f32,
+        size: f32,
+        line_h: f32,
+        bold: bool,
+        color: Rgb,
+        paint: bool,
+    ) -> (f32, f32) {
+        let mut cursor_x = 0.0_f32;
+        let mut cursor_y = 0.0_f32;
+        let mut max_line_w = 0.0_f32;
+        let mut line_runs: Vec<(usize, String)> = Vec::new();
+        let mut line_start_x = x;
+
+        let flush_line = |ops: &mut String, runs: &mut Vec<(usize, String)>, sx: f32, ly: f32| {
+            if runs.is_empty() {
+                return;
+            }
+            let baseline_py = PAGE_H - (ly + size * 0.80);
+            let _ = writeln!(
+                ops,
+                "BT {:.4} {:.4} {:.4} rg 1 0 0 1 {:.2} {:.2} Tm",
+                color.0 as f32 / 255.0,
+                color.1 as f32 / 255.0,
+                color.2 as f32 / 255.0,
+                sx,
+                baseline_py
+            );
+            for (f_idx, hex_gids) in runs.drain(..) {
+                let _ = writeln!(ops, "/F{f_idx} {size:.2} Tf <{hex_gids}> Tj");
+            }
+            ops.push_str("ET\n");
+        };
+
+        for ch in text.chars() {
+            if ch == '\n' {
+                if paint {
+                    flush_line(&mut self.ops, &mut line_runs, line_start_x, y + cursor_y);
+                }
+                max_line_w = max_line_w.max(cursor_x);
+                cursor_x = 0.0;
+                cursor_y += line_h;
+                line_start_x = x;
+                continue;
+            }
+            if ch.is_control() {
+                continue;
+            }
+
+            let (f_idx, gid, adv) = fonts.resolve_char(ch, size, bold, paint);
+            if cursor_x > 0.0 && cursor_x + adv > max_w {
+                if paint {
+                    flush_line(&mut self.ops, &mut line_runs, line_start_x, y + cursor_y);
+                }
+                max_line_w = max_line_w.max(cursor_x);
+                cursor_x = 0.0;
+                cursor_y += line_h;
+                line_start_x = x;
+            }
+
+            if paint {
+                if let Some((last_f, hex)) = line_runs.last_mut() {
+                    if *last_f == f_idx {
+                        let _ = write!(hex, "{gid:04X}");
+                    } else {
+                        line_runs.push((f_idx, format!("{gid:04X}")));
+                    }
+                } else {
+                    line_runs.push((f_idx, format!("{gid:04X}")));
+                }
+            }
+            cursor_x += adv;
+        }
+
+        if paint {
+            flush_line(&mut self.ops, &mut line_runs, line_start_x, y + cursor_y);
+        }
+
+        max_line_w = max_line_w.max(cursor_x);
+        let total_h = if text.is_empty() { 0.0 } else { cursor_y + line_h };
+        (max_line_w, total_h)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_text_centered(
+        &mut self,
+        fonts: &mut FontBook,
+        text: &str,
+        center_x: f32,
+        y: f32,
+        max_w: f32,
+        size: f32,
+        line_h: f32,
+        bold: bool,
+        color: Rgb,
+    ) {
+        let (w, _) = self.draw_text(fonts, text, 0.0, 0.0, max_w, size, line_h, bold, color, false);
+        let sx = (center_x - w * 0.5).max(center_x - max_w * 0.5);
+        self.draw_text(fonts, text, sx, y, max_w, size, line_h, bold, color, true);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_text_right(
+        &mut self,
+        fonts: &mut FontBook,
+        text: &str,
+        right_x: f32,
+        y: f32,
+        max_w: f32,
+        size: f32,
+        line_h: f32,
+        bold: bool,
+        color: Rgb,
+    ) {
+        let (w, _) = self.draw_text(fonts, text, 0.0, 0.0, max_w, size, line_h, bold, color, false);
+        let sx = (right_x - w).max(right_x - max_w);
+        self.draw_text(fonts, text, sx, y, max_w, size, line_h, bold, color, true);
+    }
+}
+
+fn blend_on_white(c: Rgba) -> Rgb {
+    if c.3 == 255 {
+        (c.0, c.1, c.2)
+    } else {
+        let a = c.3 as u32;
+        let inv = 255 - a;
+        (
+            ((c.0 as u32 * a + 255 * inv) / 255) as u8,
+            ((c.1 as u32 * a + 255 * inv) / 255) as u8,
+            ((c.2 as u32 * a + 255 * inv) / 255) as u8,
+        )
+    }
+}
+
+fn flate_bytes(data: &[u8]) -> Result<Vec<u8>, String> {
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(data)
+        .map_err(|e| format!("Stream compression failed: {e}"))?;
+    enc.finish()
+        .map_err(|e| format!("Stream finalize failed: {e}"))
+}
+
+/// Serializes vector pages, embedded CIDFonts, `ToUnicode` CMaps, and optional logo XObject into a PDF 1.4 file.
+pub fn assemble_vector_pdf(
+    pages: &[VectorPage],
+    fonts: &FontBook,
+    logo: Option<(&[u8], u32, u32)>,
+) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(128 * 1024);
+    let mut offsets: Vec<usize> = vec![0]; // 1-based object indexing
+
+    let reserve_obj = |offsets: &mut Vec<usize>| -> usize {
+        let id = offsets.len();
+        offsets.push(0);
+        id
+    };
+
+    let catalog_id = reserve_obj(&mut offsets);
+    let pages_root_id = reserve_obj(&mut offsets);
+
+    // Reserve 5 objects per used font: Type0, CIDFontType2, FontDescriptor, FontFile2, ToUnicode
+    struct FontObjIds {
+        font_idx: usize,
+        type0: usize,
+        cid: usize,
+        desc: usize,
+        file2: usize,
+        tounicode: usize,
+    }
+    let mut font_objs = Vec::new();
+    for (idx, f) in fonts.fonts.iter().enumerate() {
+        if f.used_glyphs.is_empty() {
+            continue;
+        }
+        font_objs.push(FontObjIds {
+            font_idx: idx,
+            type0: reserve_obj(&mut offsets),
+            cid: reserve_obj(&mut offsets),
+            desc: reserve_obj(&mut offsets),
+            file2: reserve_obj(&mut offsets),
+            tounicode: reserve_obj(&mut offsets),
+        });
+    }
+
+    // Optional Logo Image + Alpha SMask
+    let logo_objs = if logo.is_some() && pages.iter().any(|p| p.uses_logo) {
+        Some((reserve_obj(&mut offsets), reserve_obj(&mut offsets)))
+    } else {
+        None
+    };
+
+    // Reserve 2 objects per page: Page + Content Stream
+    let mut page_objs = Vec::with_capacity(pages.len());
+    for _ in pages {
+        page_objs.push((reserve_obj(&mut offsets), reserve_obj(&mut offsets)));
+    }
 
     out.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
 
-    offsets[1] = out.len();
-    out.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    // 1. Catalog
+    offsets[catalog_id] = out.len();
+    out.extend_from_slice(
+        format!("{catalog_id} 0 obj\n<< /Type /Catalog /Pages {pages_root_id} 0 R >>\nendobj\n")
+            .as_bytes(),
+    );
 
-    offsets[2] = out.len();
-    let kids: String = (0..n)
-        .map(|i| format!("{} 0 R", 3 + i * 3))
+    // 2. Pages Root
+    offsets[pages_root_id] = out.len();
+    let kids: String = page_objs
+        .iter()
+        .map(|(pid, _)| format!("{pid} 0 R"))
         .collect::<Vec<_>>()
         .join(" ");
-    let pages_obj = format!("2 0 obj\n<< /Type /Pages /Kids [{kids}] /Count {n} >>\nendobj\n");
-    out.extend_from_slice(pages_obj.as_bytes());
+    out.extend_from_slice(
+        format!(
+            "{pages_root_id} 0 obj\n<< /Type /Pages /Kids [{kids}] /Count {} >>\nendobj\n",
+            page_objs.len()
+        )
+        .as_bytes(),
+    );
 
-    for (i, img_stream) in flate_pages.iter().enumerate() {
-        let page_id = 3 + i * 3;
-        let cont_id = 4 + i * 3;
-        let img_id = 5 + i * 3;
+    // 3. Embedded CIDFonts + ToUnicode CMaps
+    for fo in &font_objs {
+        let f = &fonts.fonts[fo.font_idx];
+        let comp_ttf = f.compressed_ttf()?;
+        let comp_cmap = f.build_tounicode_cmap()?;
 
-        offsets[page_id] = out.len();
-        let page_str = format!(
-            "{page_id} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PDF_PT_W:.2} {PDF_PT_H:.2}] /Resources << /XObject << /Im0 {img_id} 0 R >> >> /Contents {cont_id} 0 R >>\nendobj\n"
+        let mut w_arr = String::from("[");
+        for (gid, (_, w)) in &f.used_glyphs {
+            let _ = write!(w_arr, "{gid} [{w}] ");
+        }
+        w_arr.push(']');
+
+        // Type0
+        offsets[fo.type0] = out.len();
+        out.extend_from_slice(
+            format!(
+                "{} 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /{} /Encoding /Identity-H /DescendantFonts [{} 0 R] /ToUnicode {} 0 R >>\nendobj\n",
+                fo.type0, f.ps_name, fo.cid, fo.tounicode
+            )
+            .as_bytes(),
         );
-        out.extend_from_slice(page_str.as_bytes());
 
-        let stream_body = format!("q {PDF_PT_W:.2} 0 0 {PDF_PT_H:.2} 0 0 cm /Im0 Do Q\n");
-        offsets[cont_id] = out.len();
-        let cont_str = format!(
-            "{cont_id} 0 obj\n<< /Length {} >>\nstream\n{stream_body}endstream\nendobj\n",
-            stream_body.len()
+        // CIDFontType2
+        offsets[fo.cid] = out.len();
+        out.extend_from_slice(
+            format!(
+                "{} 0 obj\n<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {} 0 R /DW 1000 /W {} /CIDToGIDMap /Identity >>\nendobj\n",
+                fo.cid, f.ps_name, fo.desc, w_arr
+            )
+            .as_bytes(),
         );
-        out.extend_from_slice(cont_str.as_bytes());
 
-        offsets[img_id] = out.len();
-        let img_header = format!(
-            "{img_id} 0 obj\n<< /Type /XObject /Subtype /Image /Width {PAGE_W} /Height {PAGE_H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length {} >>\nstream\n",
-            img_stream.len()
+        // FontDescriptor
+        offsets[fo.desc] = out.len();
+        out.extend_from_slice(
+            format!(
+                "{} 0 obj\n<< /Type /FontDescriptor /FontName /{} /Flags 32 /FontBBox [{} {} {} {}] /ItalicAngle 0 /Ascent {} /Descent {} /CapHeight {} /StemV 80 /FontFile2 {} 0 R >>\nendobj\n",
+                fo.desc, f.ps_name, f.bbox[0], f.bbox[1], f.bbox[2], f.bbox[3], f.ascent, f.descent, f.cap_height, fo.file2
+            )
+            .as_bytes(),
         );
-        out.extend_from_slice(img_header.as_bytes());
-        out.extend_from_slice(img_stream);
+
+        // FontFile2 stream
+        offsets[fo.file2] = out.len();
+        out.extend_from_slice(
+            format!(
+                "{} 0 obj\n<< /Length {} /Length1 {} /Filter /FlateDecode >>\nstream\n",
+                fo.file2,
+                comp_ttf.len(),
+                f.bytes.len()
+            )
+            .as_bytes(),
+        );
+        out.extend_from_slice(&comp_ttf);
+        out.extend_from_slice(b"\nendstream\nendobj\n");
+
+        // ToUnicode stream
+        offsets[fo.tounicode] = out.len();
+        out.extend_from_slice(
+            format!(
+                "{} 0 obj\n<< /Length {} /Filter /FlateDecode >>\nstream\n",
+                fo.tounicode,
+                comp_cmap.len()
+            )
+            .as_bytes(),
+        );
+        out.extend_from_slice(&comp_cmap);
         out.extend_from_slice(b"\nendstream\nendobj\n");
     }
 
-    let xref_pos = out.len();
-    let xref_head = format!("xref\n0 {}\n0000000000 65535 f \n", total_objs + 1);
-    out.extend_from_slice(xref_head.as_bytes());
-    for off in offsets.iter().skip(1) {
-        let line = format!("{off:010} 00000 n \n");
-        out.extend_from_slice(line.as_bytes());
+    // 4. Optional Logo XObject with SMask transparency
+    if let (Some((rgba, w, h)), Some((img_id, smask_id))) = (logo, logo_objs) {
+        let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+        let mut alpha = Vec::with_capacity((w * h) as usize);
+        for px in rgba.chunks_exact(4) {
+            rgb.extend_from_slice(&px[0..3]);
+            alpha.push(px[3]);
+        }
+        let comp_rgb = flate_bytes(&rgb)?;
+        let comp_alpha = flate_bytes(&alpha)?;
+
+        offsets[smask_id] = out.len();
+        out.extend_from_slice(
+            format!(
+                "{smask_id} 0 obj\n<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length {} >>\nstream\n",
+                comp_alpha.len()
+            )
+            .as_bytes(),
+        );
+        out.extend_from_slice(&comp_alpha);
+        out.extend_from_slice(b"\nendstream\nendobj\n");
+
+        offsets[img_id] = out.len();
+        out.extend_from_slice(
+            format!(
+                "{img_id} 0 obj\n<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask {smask_id} 0 R /Filter /FlateDecode /Length {} >>\nstream\n",
+                comp_rgb.len()
+            )
+            .as_bytes(),
+        );
+        out.extend_from_slice(&comp_rgb);
+        out.extend_from_slice(b"\nendstream\nendobj\n");
     }
 
-    let trailer = format!(
-        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n",
-        total_objs + 1
+    // 5. Pages & Compressed Vector Content Streams
+    let font_res: String = font_objs
+        .iter()
+        .map(|fo| format!("/F{} {} 0 R", fo.font_idx, fo.type0))
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    for (page, (page_id, cont_id)) in pages.iter().zip(page_objs.iter()) {
+        let comp_ops = flate_bytes(page.ops.as_bytes())?;
+
+        let xobj_res = if let Some((img_id, _)) = logo_objs {
+            if page.uses_logo {
+                format!(" /XObject << /Im0 {img_id} 0 R >>")
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+
+        offsets[*page_id] = out.len();
+        out.extend_from_slice(
+            format!(
+                "{page_id} 0 obj\n<< /Type /Page /Parent {pages_root_id} 0 R /MediaBox [0 0 {PAGE_W:.2} {PAGE_H:.2}] /Resources << /Font << {font_res} >>{xobj_res} >> /Contents {cont_id} 0 R >>\nendobj\n"
+            )
+            .as_bytes(),
+        );
+
+        offsets[*cont_id] = out.len();
+        out.extend_from_slice(
+            format!(
+                "{cont_id} 0 obj\n<< /Length {} /Filter /FlateDecode >>\nstream\n",
+                comp_ops.len()
+            )
+            .as_bytes(),
+        );
+        out.extend_from_slice(&comp_ops);
+        out.extend_from_slice(b"\nendstream\nendobj\n");
+    }
+
+    // 6. Cross-reference table
+    let xref_pos = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len()).as_bytes());
+    for off in offsets.iter().skip(1) {
+        out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root {catalog_id} 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n",
+            offsets.len()
+        )
+        .as_bytes(),
     );
-    out.extend_from_slice(trailer.as_bytes());
-    out
+
+    Ok(out)
 }

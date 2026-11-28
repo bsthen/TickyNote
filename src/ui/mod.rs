@@ -1,730 +1,955 @@
-//! Main StickyApp controller, window shaping, expanded sidebar, and eframe::App loop.
+//! Slint CPU-rendered Enterprise UI controller, non-blocking PDF/JSON dialogs, drag-and-drop reordering, and responsive sizing.
 
-mod modals;
-mod task_list;
-mod theme;
-mod widgets;
+mod state_bridge;
 
 use crate::{
-    models::{logo_rgba, AppState, Status, Task, VERSION},
+    models::{AppState, Status, Task, EMOJIS, VERSION},
     report::{generate_kpi_pdf, ReportConfig, ReportPeriod, ReportScope},
 };
-use chrono::{Local, NaiveDate};
-use eframe::egui::{
-    self, pos2, vec2, Align, Color32, Context, CornerRadius, CursorIcon, Frame, Layout, Margin,
-    PointerButton, Rect, RichText, Sense, Shadow, Stroke, TextureHandle, Ui, UiBuilder, Vec2,
-    ViewportCommand, WindowLevel,
+use chrono::{Duration, Local, NaiveDate};
+use i_slint_backend_winit::WinitWindowAccessor;
+use slint::{ComponentHandle, LogicalPosition, LogicalSize, ModelRc, SharedString, VecModel};
+use state_bridge::{
+    build_date_tabs, build_task_items, compute_workspace_metrics, date_label, status_from_index,
+    status_to_index,
 };
-use std::time::{Duration as StdDuration, Instant};
-use theme::{apply_theme, Palette};
-use widgets::{fmt_date, progress_bar};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::mpsc,
+    time::{Duration as StdDuration, Instant},
+};
 
-/// Compact sticky-note size.
-pub const MINIMAL_SIZE: [f32; 2] = [320.0, 460.0];
-pub(super) const WINDOW_RADIUS: u8 = 16;
-pub(super) const ROW_RADIUS: u8 = 10;
+slint::include_modules!();
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Filter {
-    All,
-    Active,
-    Done,
+type ImportOutcome = Result<(Vec<Task>, String), String>;
+
+struct UiController {
+    state: AppState,
+    selected_date: Option<NaiveDate>,
+    new_date: Option<NaiveDate>,
+    edit_id: Option<u64>,
+    edit_date: Option<NaiveDate>,
+    pending_import: Option<(Vec<Task>, String)>,
+    import_rx: Option<mpsc::Receiver<ImportOutcome>>,
+    notice_until: Option<Instant>,
 }
 
-impl Filter {
-    pub(super) const ALL: [Filter; 3] = [Filter::All, Filter::Active, Filter::Done];
-
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Filter::All => "All",
-            Filter::Active => "Active",
-            Filter::Done => "Done",
-        }
-    }
-
-    pub(super) fn matches(self, task: &Task) -> bool {
-        match self {
-            Filter::All => true,
-            Filter::Active => !task.done,
-            Filter::Done => task.done,
-        }
-    }
-}
-
-pub(super) enum Action {
-    Toggle(u64),
-    Delete(u64),
-    StartEdit(u64),
-    SaveEdit,
-    CancelEdit,
-}
-
-pub(super) struct EditDraft {
-    pub id: u64,
-    pub emoji: String,
-    pub text: String,
-    pub status: Status,
-    pub date: Option<NaiveDate>,
-    pub date_buf: String,
-}
-
-pub(super) struct PendingImport {
-    pub tasks: Vec<Task>,
-    pub file_name: String,
-}
-
-pub(super) struct PdfExportDraft {
-    pub name: String,
-    pub role: String,
-    pub dept: String,
-    pub period: ReportPeriod,
-    pub scope: ReportScope,
-    pub focus_name: bool,
-}
-
-pub(super) struct Notice {
-    pub text: String,
-    pub is_error: bool,
-    pub until: Instant,
-}
-
-pub struct StickyApp {
-    pub(super) state: AppState,
-    pub(super) input: String,
-    pub(super) new_emoji: String,
-    pub(super) new_status: Status,
-    pub(super) new_date: Option<NaiveDate>,
-    pub(super) new_date_buf: String,
-    pub(super) edit: Option<EditDraft>,
-    pub(super) focus_edit: bool,
-    pub(super) filter: Filter,
-    pub(super) selected_date: Option<NaiveDate>,
-    pub(super) expanded: bool,
-    restore_size: Vec2,
-    restore_pos: Option<egui::Pos2>,
-    placed: bool,
-    theme_applied: Option<bool>,
-    settle_frames: u8,
-    pub(super) logo: Option<TextureHandle>,
-    pub(super) dragging_id: Option<u64>,
-    pub(super) drop_slot: Option<usize>,
-    pub(super) pending_import: Option<PendingImport>,
-    pub(super) pdf_modal: Option<PdfExportDraft>,
-    pub(super) notice: Option<Notice>,
-    #[cfg_attr(not(windows), allow(dead_code))]
-    hwnd: isize,
-    #[cfg_attr(not(windows), allow(dead_code))]
-    shape_applied: Option<(u32, u32, bool)>,
-}
-
-const SHAPED: bool = cfg!(windows);
-
-impl StickyApp {
-    pub fn new(state: AppState, ctx: &Context, hwnd: isize) -> Self {
-        const LOGO_PX: usize = 64;
-        let logo = logo_rgba(LOGO_PX as u32).map(|rgba| {
-            let img = egui::ColorImage::from_rgba_unmultiplied([LOGO_PX, LOGO_PX], &rgba);
-            ctx.load_texture("logo", img, egui::TextureOptions::LINEAR)
-        });
-        let today = Local::now().date_naive();
-        Self {
-            state,
-            input: String::new(),
-            new_emoji: String::new(),
-            new_status: Status::Normal,
-            new_date: Some(today),
-            new_date_buf: fmt_date(Some(today)),
-            edit: None,
-            focus_edit: false,
-            filter: Filter::All,
-            selected_date: None,
-            expanded: false,
-            restore_size: vec2(MINIMAL_SIZE[0], MINIMAL_SIZE[1]),
-            restore_pos: None,
-            placed: false,
-            theme_applied: None,
-            settle_frames: 0,
-            logo,
-            dragging_id: None,
-            drop_slot: None,
-            pending_import: None,
-            pdf_modal: None,
-            notice: None,
-            hwnd,
-            shape_applied: None,
-        }
-    }
-
-    pub(super) fn persist(&self) {
+impl UiController {
+    fn persist(&self) {
         if let Err(err) = self.state.save() {
             eprintln!("tickynote: failed to save tasks: {err}");
         }
     }
 
-    pub(super) fn has_modal(&self) -> bool {
-        self.pending_import.is_some() || self.pdf_modal.is_some()
-    }
+    fn refresh_ui(&mut self, ui: &AppWindow) {
+        let today = Local::now().date_naive();
+        ui.set_dark_mode(self.state.dark_mode);
+        ui.set_pinned(self.state.pinned);
+        ui.invoke_apply_color_scheme(self.state.dark_mode);
 
-    pub(super) fn set_notice(&mut self, ctx: &Context, text: impl Into<String>, is_error: bool) {
-        self.notice = Some(Notice {
-            text: text.into(),
-            is_error,
-            until: Instant::now() + StdDuration::from_secs(4),
-        });
-        ctx.request_repaint_after(StdDuration::from_secs(4));
-    }
-
-    pub(super) fn submit_input(&mut self) {
-        if self
-            .state
-            .add_task(&self.input, &self.new_emoji, self.new_status, self.new_date)
-        {
-            self.input.clear();
-            self.new_emoji.clear();
-            self.new_status = Status::Normal;
-            self.persist();
-        }
-    }
-
-    pub(super) fn open_pdf_modal(&mut self, ctx: &Context) {
-        let focus_name = self.state.reporter_name.trim().is_empty();
-        self.pdf_modal = Some(PdfExportDraft {
-            name: self.state.reporter_name.clone(),
-            role: self.state.reporter_role.clone(),
-            dept: self.state.reporter_dept.clone(),
-            period: ReportPeriod::ThisWeek,
-            scope: ReportScope::All,
-            focus_name,
-        });
-        ctx.request_repaint();
-    }
-
-    pub(super) fn execute_pdf_export(&mut self, ctx: &Context, draft: PdfExportDraft) {
-        self.state.reporter_name = draft.name.trim().to_string();
-        self.state.reporter_role = draft.role.trim().to_string();
-        self.state.reporter_dept = draft.dept.trim().to_string();
-        self.persist();
-
-        let default_filename = format!(
-            "TickyNote_KPI_Report_{}.pdf",
-            Local::now().format("%Y-%m-%d")
-        );
-
-        let was_pinned = self.state.pinned;
-        if was_pinned {
-            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::Normal));
-        }
-
-        let picked = rfd::FileDialog::new()
-            .set_title("Save KPI Report (PDF)")
-            .set_file_name(&default_filename)
-            .add_filter("PDF Document", &["pdf"])
-            .save_file();
-
-        if was_pinned {
-            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::AlwaysOnTop));
-        }
-
-        let Some(path) = picked else {
-            return;
-        };
-
-        let config = ReportConfig {
-            author_name: self.state.reporter_name.clone(),
-            author_role: self.state.reporter_role.clone(),
-            author_dept: self.state.reporter_dept.clone(),
-            period: draft.period,
-            scope: draft.scope,
-        };
-
-        match generate_kpi_pdf(&path, &self.state.tasks, &config) {
-            Ok(pages) => {
-                let fname = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("report.pdf");
-                self.set_notice(
-                    ctx,
-                    format!("Exported {pages}-page KPI PDF to {fname}"),
-                    false,
-                );
-            }
-            Err(err) => {
-                self.set_notice(ctx, err, true);
-            }
-        }
-    }
-
-    pub(super) fn trigger_export(&mut self, ctx: &Context) {
-        let was_pinned = self.state.pinned;
-        if was_pinned {
-            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::Normal));
-        }
-
-        let picked = rfd::FileDialog::new()
-            .set_title("Export TickyNote Tasks")
-            .set_file_name("tasks.json")
-            .add_filter("JSON file", &["json"])
-            .save_file();
-
-        if was_pinned {
-            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::AlwaysOnTop));
-        }
-
-        if let Some(path) = picked {
-            match self.state.export_to(&path) {
-                Ok(()) => {
-                    let count = self.state.tasks.len();
-                    let name = path
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("tasks.json");
-                    self.set_notice(ctx, format!("Exported {count} task(s) to {name}"), false);
-                }
-                Err(err) => {
-                    self.set_notice(ctx, err, true);
-                }
-            }
-        }
-    }
-
-    pub(super) fn trigger_import(&mut self, ctx: &Context) {
-        let was_pinned = self.state.pinned;
-        if was_pinned {
-            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::Normal));
-        }
-
-        let picked = rfd::FileDialog::new()
-            .set_title("Import TickyNote Tasks")
-            .add_filter("JSON file", &["json"])
-            .pick_file();
-
-        if was_pinned {
-            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::AlwaysOnTop));
-        }
-
-        let Some(path) = picked else {
-            return;
-        };
-
-        let file_name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("tasks.json")
-            .to_string();
-
-        match AppState::load_import_file(&path) {
-            Ok(imported) => {
-                if self.state.tasks.is_empty() {
-                    let count = self.state.replace_tasks(imported);
-                    self.edit = None;
-                    self.filter = Filter::All;
-                    self.selected_date = None;
-                    self.persist();
-                    self.set_notice(
-                        ctx,
-                        format!("Imported {count} task(s) from {file_name}"),
-                        false,
-                    );
-                } else {
-                    self.pending_import = Some(PendingImport {
-                        tasks: imported,
-                        file_name,
-                    });
-                    ctx.request_repaint();
-                }
-            }
-            Err(err) => {
-                self.set_notice(ctx, format!("Import failed: {err}"), true);
-            }
-        }
-    }
-
-    #[cfg(windows)]
-    fn apply_window_shape(&mut self, ctx: &Context) {
-        #[link(name = "gdi32")]
-        extern "system" {
-            fn CreateRoundRectRgn(l: i32, t: i32, r: i32, b: i32, w: i32, h: i32) -> isize;
-        }
-        #[link(name = "user32")]
-        extern "system" {
-            fn SetWindowRgn(hwnd: isize, rgn: isize, redraw: i32) -> i32;
-        }
-        if self.hwnd == 0 {
-            return;
-        }
-        let ppp = ctx.pixels_per_point();
-        let size = ctx.content_rect().size();
-        let key = ((size.x * ppp).round() as u32, (size.y * ppp).round() as u32, self.expanded);
-        if self.shape_applied == Some(key) || key.0 == 0 || key.1 == 0 {
-            return;
-        }
-        self.shape_applied = Some(key);
-        unsafe {
-            if self.expanded {
-                SetWindowRgn(self.hwnd, 0, 1);
-            } else {
-                let d = (WINDOW_RADIUS as f32 * 2.0 * ppp).round() as i32;
-                let rgn = CreateRoundRectRgn(0, 1, key.0 as i32 + 1, key.1 as i32 + 1, d, d);
-                SetWindowRgn(self.hwnd, rgn, 1);
-            }
-        }
-    }
-
-    #[cfg(not(windows))]
-    fn apply_window_shape(&mut self, _ctx: &Context) {}
-
-    pub(super) fn toggle_pin(&mut self, ctx: &Context) {
-        self.state.pinned = !self.state.pinned;
-        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if self.state.pinned {
-            WindowLevel::AlwaysOnTop
-        } else {
-            WindowLevel::Normal
-        }));
-        self.persist();
-    }
-
-    pub(super) fn toggle_theme(&mut self, ctx: &Context) {
-        self.state.dark_mode = !self.state.dark_mode;
-        apply_theme(ctx, self.state.dark_mode);
-        self.theme_applied = Some(self.state.dark_mode);
-        self.persist();
-        ctx.request_repaint();
-    }
-
-    pub(super) fn toggle_expanded(&mut self, ctx: &Context) {
-        if !self.expanded {
-            let (inner, outer) = ctx.input(|i| {
-                let vp = i.viewport();
-                (vp.inner_rect, vp.outer_rect)
-            });
-            if let Some(r) = inner {
-                self.restore_size = r.size();
-            }
-            self.restore_pos = outer.map(|r| r.min);
-            self.expanded = true;
-            self.settle_frames = 12;
-            ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
-        } else {
-            self.expanded = false;
-            self.settle_frames = 12;
-            ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
-            ctx.send_viewport_cmd(ViewportCommand::InnerSize(self.restore_size));
-            if let Some(pos) = self.restore_pos {
-                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
-            }
-        }
-    }
-
-    fn place_near_right_edge(&mut self, ctx: &Context) {
-        if self.placed {
-            return;
-        }
-        let monitor = ctx.input(|i| i.viewport().monitor_size);
-        if let Some(m) = monitor {
-            if m.x > 0.0 && m.y > 0.0 {
-                let x = (m.x - MINIMAL_SIZE[0] - 24.0).max(0.0);
-                let y = ((m.y - MINIMAL_SIZE[1]) * 0.25).max(24.0);
-                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(x, y)));
-                self.placed = true;
-            }
-        }
-        ctx.request_repaint();
-    }
-
-    pub(super) fn apply_action(&mut self, action: Action) {
-        match action {
-            Action::Toggle(id) => {
-                if self.state.toggle(id) {
-                    self.persist();
-                }
-            }
-            Action::Delete(id) => {
-                self.state.delete(id);
-                if self.edit.as_ref().is_some_and(|d| d.id == id) {
-                    self.edit = None;
-                }
-                self.persist();
-            }
-            Action::StartEdit(id) => {
-                self.dragging_id = None;
-                self.drop_slot = None;
-                if let Some(t) = self.state.tasks.iter().find(|t| t.id == id) {
-                    self.edit = Some(EditDraft {
-                        id,
-                        emoji: t.emoji.clone(),
-                        text: t.text.clone(),
-                        status: t.status,
-                        date: t.date,
-                        date_buf: fmt_date(t.date),
-                    });
-                    self.focus_edit = true;
-                }
-            }
-            Action::SaveEdit => {
-                if let Some(d) = self.edit.take() {
-                    if self.state.update(d.id, &d.emoji, &d.text, d.status, d.date) {
-                        self.persist();
-                    } else {
-                        self.edit = Some(d);
-                    }
-                }
-            }
-            Action::CancelEdit => {
-                self.edit = None;
-            }
-        }
-    }
-
-    fn list_pane(&mut self, ui: &mut Ui, ctx: &Context, pal: Palette) {
-        self.heading(ui, pal);
-        if !self.state.tasks.is_empty() {
-            ui.add_space(6.0);
-            self.date_tabs_bar(ui, pal);
-        }
-        ui.add_space(4.0);
-        if self.notice.is_some() {
-            self.notice_banner(ui, ctx, pal);
-            ui.add_space(4.0);
-        }
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            ui.add_space(12.0);
-            self.input_row(ui, pal);
-            ui.add_space(4.0);
-            self.clear_row(ui, pal);
-            self.task_list(ui, ctx, pal);
-        });
-    }
-
-    fn sidebar(&mut self, ui: &mut Ui, ctx: &Context, pal: Palette) {
         let total = self.state.tasks.len();
         let done = self.state.done_count();
         let active = self.state.active_count();
-        let pct = if total == 0 { 0.0 } else { done as f32 / total as f32 };
-        let mut want_pdf = false;
-        let mut want_export = false;
-        let mut want_import = false;
+        let ratio = if total == 0 { 0.0 } else { done as f32 / total as f32 };
+        let metrics = compute_workspace_metrics(&self.state);
 
-        Frame::new()
-            .fill(pal.card)
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(Margin::same(14))
-            .stroke(Stroke::new(1.0, pal.border))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(RichText::new("Overview").size(16.0).strong());
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(format!("{:.0}%", pct * 100.0))
-                        .size(34.0)
-                        .strong()
-                        .color(pal.accent),
-                );
-                progress_bar(ui, pct, &pal);
-                ui.add_space(8.0);
-                for (name, value) in [
-                    ("Total tasks", total),
-                    ("Active", active),
-                    ("Completed", done),
-                    ("Added today", self.state.added_today()),
-                    ("Completed today", self.state.completed_today()),
-                ] {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(name).color(pal.dim));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(RichText::new(value.to_string()).strong());
-                        });
-                    });
-                }
-                ui.add_space(10.0);
-                ui.label(RichText::new("Show").small().color(pal.dim));
-                ui.horizontal(|ui| self.filter_chips(ui));
+        ui.set_heading_date(SharedString::from(Local::now().format("%A, %d %b").to_string()));
+        ui.set_done_summary(SharedString::from(format!("{done}/{total} done")));
+        ui.set_progress_ratio(ratio);
+        ui.set_total_count(total as i32);
+        ui.set_active_count(active as i32);
+        ui.set_done_count(done as i32);
+        ui.set_added_today_count(self.state.added_today() as i32);
+        ui.set_completed_today_count(self.state.completed_today() as i32);
+        ui.set_on_time_rate_text(SharedString::from(metrics.on_time_rate_text));
+        ui.set_urgent_high_count(metrics.urgent_high);
+        ui.set_in_progress_count(metrics.in_progress);
+        ui.set_normal_low_count(metrics.normal_low);
+        ui.set_on_hold_count(metrics.on_hold);
+        ui.set_overdue_count(metrics.overdue);
+        ui.set_version_text(SharedString::from(format!("v{VERSION}")));
 
-                ui.add_space(10.0);
-                ui.label(RichText::new("Reports & Backup").small().color(pal.dim));
+        let tabs = build_date_tabs(&self.state, &mut self.selected_date);
+        ui.set_date_tabs(ModelRc::new(VecModel::from(tabs)));
 
-                let full_w = ui.available_width();
-                let pdf_btn = egui::Button::new(
-                    RichText::new("📊 Export KPI Report (PDF)")
-                        .size(12.0)
-                        .strong()
-                        .color(pal.accent_text),
-                )
-                .fill(pal.accent)
-                .min_size(vec2(full_w, 28.0));
-                if ui
-                    .add_enabled(total > 0, pdf_btn)
-                    .on_hover_text("Generate print-ready A4 KPI report with charts")
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    want_pdf = true;
-                }
+        let filter_idx = ui.get_filter_index();
+        let items = build_task_items(&self.state, filter_idx, self.selected_date);
+        ui.set_tasks(ModelRc::new(VecModel::from(items)));
 
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    let btn_w = ((ui.available_width() - 6.0) * 0.5).max(80.0);
-                    let exp = egui::Button::new(RichText::new("📤 Export JSON").size(11.5))
-                        .min_size(vec2(btn_w, 25.0));
-                    if ui
-                        .add_enabled(total > 0, exp)
-                        .on_hover_text("Save tasks as tasks.json")
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        want_export = true;
+        let can_reorder = filter_idx == 0 && self.selected_date.is_none() && total > 1;
+        ui.set_can_reorder(can_reorder);
+
+        let nd_lbl = self
+            .new_date
+            .map(|d| date_label(d, today))
+            .unwrap_or_else(|| "No date".to_string());
+        ui.set_new_date_label(SharedString::from(nd_lbl));
+    }
+
+    fn show_notice(&mut self, ui: &AppWindow, text: impl Into<String>, is_error: bool) {
+        self.notice_until = Some(Instant::now() + StdDuration::from_secs(4));
+        ui.set_notice_text(SharedString::from(text.into()));
+        ui.set_notice_is_error(is_error);
+        ui.set_notice_visible(true);
+    }
+}
+
+fn row_height_px(task: &Task, scale: f32, is_wide: bool) -> f32 {
+    let has_chips = task.status != Status::Normal || task.date.is_some();
+    let base = if has_chips { 60.0 } else { 40.0 };
+    base * scale + if is_wide { 14.0 * scale } else { 0.0 }
+}
+
+pub fn run(state: AppState) -> Result<(), slint::PlatformError> {
+    let ui = AppWindow::new()?;
+    let today = Local::now().date_naive();
+
+    let emoji_rows: Vec<ModelRc<SharedString>> = EMOJIS
+        .chunks(8)
+        .map(|chunk| {
+            let row: Vec<SharedString> = chunk.iter().map(|e| SharedString::from(*e)).collect();
+            ModelRc::new(VecModel::from(row))
+        })
+        .collect();
+    ui.set_emoji_rows(ModelRc::new(VecModel::from(emoji_rows)));
+    ui.set_new_date_buf(SharedString::from(today.format("%Y-%m-%d").to_string()));
+
+    let ctrl = Rc::new(RefCell::new(UiController {
+        state,
+        selected_date: None,
+        new_date: Some(today),
+        edit_id: None,
+        edit_date: None,
+        pending_import: None,
+        import_rx: None,
+        notice_until: None,
+    }));
+
+    ctrl.borrow_mut().refresh_ui(&ui);
+
+    ui.show()?;
+    configure_responsive_window(&ui, &ctrl);
+    {
+        let ui_weak = ui.as_weak();
+        let ctrl = Rc::clone(&ctrl);
+        slint::Timer::single_shot(StdDuration::from_millis(30), move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                configure_responsive_window(&ui, &ctrl);
+            }
+        });
+    }
+
+    // ── Thread-safe notice bridge for background workers ──
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_show_status_notice(move |msg, is_err| {
+            if let Some(ui) = ui_weak.upgrade() {
+                ctrl.borrow_mut().show_notice(&ui, msg.to_string(), is_err);
+            }
+        });
+    }
+
+    // ── Poll background JSON import channel safely on Main Thread ──
+    let import_poll_timer = slint::Timer::default();
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        import_poll_timer.start(
+            slint::TimerMode::Repeated,
+            StdDuration::from_millis(100),
+            move || {
+                let Some(ui) = ui_weak.upgrade() else { return };
+                let received = {
+                    let mut c = ctrl.borrow_mut();
+                    match c.import_rx.as_ref().map(|rx| rx.try_recv()) {
+                        Some(Ok(outcome)) => {
+                            c.import_rx = None;
+                            Some(outcome)
+                        }
+                        Some(Err(mpsc::TryRecvError::Disconnected)) => {
+                            c.import_rx = None;
+                            None
+                        }
+                        _ => None,
                     }
-                    let imp = egui::Button::new(RichText::new("📥 Import JSON").size(11.5))
-                        .min_size(vec2(btn_w, 25.0));
-                    if ui
-                        .add(imp)
-                        .on_hover_text("Load tasks from a tasks.json file")
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        want_import = true;
+                };
+
+                if let Some(outcome) = received {
+                    let mut c = ctrl.borrow_mut();
+                    match outcome {
+                        Ok((incoming, fname)) => {
+                            if c.state.tasks.is_empty() {
+                                let cnt = c.state.replace_tasks(incoming);
+                                c.persist();
+                                c.refresh_ui(&ui);
+                                c.show_notice(
+                                    &ui,
+                                    format!("Imported {cnt} task(s) from {fname}"),
+                                    false,
+                                );
+                            } else {
+                                let summary = format!(
+                                    "Found {} task(s) in \"{fname}\". Smart Merge skips duplicates and updates completed tasks; Replace overwrites all {} existing task(s).",
+                                    incoming.len(),
+                                    c.state.tasks.len()
+                                );
+                                c.pending_import = Some((incoming, fname));
+                                ui.set_import_summary(SharedString::from(summary));
+                                ui.set_import_modal_open(true);
+                            }
+                        }
+                        Err(err) => c.show_notice(&ui, format!("Import failed: {err}"), true),
                     }
+                }
+            },
+        );
+    }
+
+    // ── Theme toggle ──
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_toggle_theme(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut c = ctrl.borrow_mut();
+                c.state.dark_mode = !c.state.dark_mode;
+                c.persist();
+                c.refresh_ui(&ui);
+                apply_native_titlebar_theme(&ui, c.state.dark_mode);
+            }
+        });
+    }
+
+    // ── Pin on top ──
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_toggle_pin(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut c = ctrl.borrow_mut();
+                c.state.pinned = !c.state.pinned;
+                c.persist();
+                c.refresh_ui(&ui);
+                apply_always_on_top(&ui, c.state.pinned);
+            }
+        });
+    }
+
+    // ── Add Task ──
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_add_task(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut c = ctrl.borrow_mut();
+                let text = ui.get_new_text().to_string();
+                let emoji = ui.get_new_emoji().to_string();
+                let status = status_from_index(ui.get_new_status_index());
+                let date = c.new_date;
+                if c.state.add_task(&text, &emoji, status, date) {
+                    ui.set_new_text(SharedString::new());
+                    ui.set_new_emoji(SharedString::new());
+                    ui.set_new_status_index(0);
+                    c.persist();
+                    c.refresh_ui(&ui);
+                }
+            }
+        });
+    }
+
+    // ── Toggle Done / Delete / Drag-and-Drop Reorder ──
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_toggle_task(move |id| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut c = ctrl.borrow_mut();
+                if c.state.toggle(id as u64) {
+                    c.persist();
+                    c.refresh_ui(&ui);
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_delete_task(move |id| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut c = ctrl.borrow_mut();
+                c.state.delete(id as u64);
+                c.persist();
+                c.refresh_ui(&ui);
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_update_drag_slot(move |from_idx, dy_px| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let c = ctrl.borrow();
+                let n = c.state.tasks.len();
+                let from = from_idx.max(0) as usize;
+                if from >= n || n <= 1 {
+                    return;
+                }
+                let scale = ui.get_current_scale();
+                let is_wide = ui.get_current_wide();
+                let gap = 7.0 * scale;
+
+                let mut centers = Vec::with_capacity(n);
+                let mut cursor_y = 0.0_f32;
+                for task in &c.state.tasks {
+                    let h = row_height_px(task, scale, is_wide);
+                    centers.push(cursor_y + h * 0.5);
+                    cursor_y += h + gap;
+                }
+
+                let pointer_y = centers[from] + dy_px;
+                let mut slot = n;
+                for (i, &center) in centers.iter().enumerate() {
+                    if pointer_y < center {
+                        slot = i;
+                        break;
+                    }
+                }
+                ui.set_drop_slot(slot as i32);
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_commit_drag(move |from_idx, to_slot| {
+            if let Some(ui) = ui_weak.upgrade() {
+                if from_idx < 0 || to_slot < 0 {
+                    return;
+                }
+                let mut c = ctrl.borrow_mut();
+                if c.state.move_task(from_idx as usize, to_slot as usize) {
+                    c.persist();
+                    c.refresh_ui(&ui);
+                }
+            }
+        });
+    }
+
+    // ── Edit Modal ──
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_open_edit(move |id| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut c = ctrl.borrow_mut();
+                if let Some(t) = c.state.tasks.iter().find(|t| t.id == id as u64).cloned() {
+                    c.edit_id = Some(t.id);
+                    c.edit_date = t.date;
+                    ui.set_edit_emoji(SharedString::from(&t.emoji));
+                    ui.set_edit_text(SharedString::from(&t.text));
+                    ui.set_edit_status_index(status_to_index(t.status));
+                    ui.set_edit_date_buf(SharedString::from(
+                        t.date.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default(),
+                    ));
+                    ui.set_edit_open(true);
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_save_edit(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut c = ctrl.borrow_mut();
+                if let Some(id) = c.edit_id {
+                    let emoji = ui.get_edit_emoji().to_string();
+                    let text = ui.get_edit_text().to_string();
+                    let status = status_from_index(ui.get_edit_status_index());
+                    let date = c.edit_date;
+                    if c.state.update(id, &emoji, &text, status, date) {
+                        c.edit_id = None;
+                        ui.set_edit_open(false);
+                        c.persist();
+                        c.refresh_ui(&ui);
+                    }
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_cancel_edit(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ctrl.borrow_mut().edit_id = None;
+                ui.set_edit_open(false);
+            }
+        });
+    }
+
+    // ── Date Tabs, Filter & Clear Completed ──
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_select_date_tab(move |key| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut c = ctrl.borrow_mut();
+                let today = Local::now().date_naive();
+                if key.is_empty() {
+                    c.selected_date = None;
+                    c.new_date = Some(today);
+                } else if let Ok(d) = NaiveDate::parse_from_str(key.as_str(), "%Y-%m-%d") {
+                    c.selected_date = Some(d);
+                    c.new_date = Some(d);
+                }
+                ui.set_new_date_buf(SharedString::from(
+                    c.new_date.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default(),
+                ));
+                c.refresh_ui(&ui);
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_select_filter(move |fidx| {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_filter_index(fidx);
+                ctrl.borrow_mut().refresh_ui(&ui);
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_clear_completed(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut c = ctrl.borrow_mut();
+                c.state.clear_completed();
+                c.persist();
+                c.refresh_ui(&ui);
+            }
+        });
+    }
+
+    // ── Emoji & Date Editors ──
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_select_emoji(move |em| {
+            if let Some(ui) = ui_weak.upgrade() {
+                if ui.get_emoji_picker_for_edit() {
+                    ui.set_edit_emoji(em);
+                } else {
+                    ui.set_new_emoji(em);
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_step_new_date(move |delta| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut c = ctrl.borrow_mut();
+                let today = Local::now().date_naive();
+                let next = Some(c.new_date.unwrap_or(today) + Duration::days(delta as i64));
+                c.new_date = next;
+                ui.set_new_date_buf(SharedString::from(
+                    next.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default(),
+                ));
+                c.refresh_ui(&ui);
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_apply_new_date_buf(move |buf| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut c = ctrl.borrow_mut();
+                let trimmed = buf.trim();
+                if trimmed.is_empty() {
+                    c.new_date = None;
+                    c.refresh_ui(&ui);
+                } else if let Ok(d) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
+                    c.new_date = Some(d);
+                    c.refresh_ui(&ui);
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_set_new_date_preset(move |preset| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut c = ctrl.borrow_mut();
+                let today = Local::now().date_naive();
+                c.new_date = match preset {
+                    0 => Some(today),
+                    1 => Some(today + Duration::days(1)),
+                    2 => Some(today + Duration::days(7)),
+                    _ => None,
+                };
+                ui.set_new_date_buf(SharedString::from(
+                    c.new_date.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default(),
+                ));
+                c.refresh_ui(&ui);
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_step_edit_date(move |delta| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut c = ctrl.borrow_mut();
+                let today = Local::now().date_naive();
+                let next = Some(c.edit_date.unwrap_or(today) + Duration::days(delta as i64));
+                c.edit_date = next;
+                ui.set_edit_date_buf(SharedString::from(
+                    next.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default(),
+                ));
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        ui.on_apply_edit_date_buf(move |buf| {
+            let mut c = ctrl.borrow_mut();
+            let trimmed = buf.trim();
+            if trimmed.is_empty() {
+                c.edit_date = None;
+            } else if let Ok(d) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
+                c.edit_date = Some(d);
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_set_edit_date_preset(move |preset| {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut c = ctrl.borrow_mut();
+                let today = Local::now().date_naive();
+                c.edit_date = match preset {
+                    0 => Some(today),
+                    1 => Some(today + Duration::days(1)),
+                    2 => Some(today + Duration::days(7)),
+                    _ => None,
+                };
+                ui.set_edit_date_buf(SharedString::from(
+                    c.edit_date.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default(),
+                ));
+            }
+        });
+    }
+
+    // ── Non-Blocking JSON Export / Import (Thread-Safe) ──
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_export_json(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let (state_snapshot, was_pinned) = {
+                let c = ctrl.borrow();
+                (c.state.clone(), c.state.pinned)
+            };
+            if was_pinned {
+                apply_always_on_top(&ui, false);
+            }
+            let ui_thread_weak = ui_weak.clone();
+            std::thread::spawn(move || {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Export TickyNote Tasks")
+                    .set_file_name("tasks.json")
+                    .add_filter("JSON file", &["json"])
+                    .save_file();
+
+                let result = picked.map(|path| {
+                    let count = state_snapshot.tasks.len();
+                    state_snapshot
+                        .export_to(&path)
+                        .map(|()| format!("Exported {count} task(s) to tasks.json"))
                 });
 
-                ui.add_space(10.0);
-                ui.label(
-                    RichText::new(
-                        "Tips\n• Enter adds a task\n• Switch date tabs at top to view by day\n• Future tasks stay locked until Today\n• Drag ⋮⋮ handle to reorder tasks\n• Double-click a task to edit",
-                    )
-                    .small()
-                    .color(pal.dim),
-                );
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new(format!("TickyNote v{VERSION}"))
-                        .small()
-                        .color(pal.dim),
-                );
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_thread_weak.upgrade() {
+                        if was_pinned {
+                            apply_always_on_top(&ui, true);
+                        }
+                        if let Some(res) = result {
+                            match res {
+                                Ok(msg) => ui.invoke_show_status_notice(msg.into(), false),
+                                Err(err) => ui.invoke_show_status_notice(err.into(), true),
+                            }
+                        }
+                    }
+                });
             });
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_import_json(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let was_pinned = ctrl.borrow().state.pinned;
+            if was_pinned {
+                apply_always_on_top(&ui, false);
+            }
+            let (tx, rx) = mpsc::channel::<ImportOutcome>();
+            ctrl.borrow_mut().import_rx = Some(rx);
 
-        if want_pdf {
-            self.open_pdf_modal(ctx);
-        }
-        if want_export {
-            self.trigger_export(ctx);
-        }
-        if want_import {
-            self.trigger_import(ctx);
-        }
+            let ui_thread_weak = ui_weak.clone();
+            std::thread::spawn(move || {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Import TickyNote Tasks")
+                    .add_filter("JSON file", &["json"])
+                    .pick_file();
+
+                if let Some(path) = picked {
+                    let fname = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("tasks.json")
+                        .to_string();
+                    let outcome = AppState::load_import_file(&path).map(|tasks| (tasks, fname));
+                    let _ = tx.send(outcome);
+                }
+
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_thread_weak.upgrade() {
+                        if was_pinned {
+                            apply_always_on_top(&ui, true);
+                        }
+                    }
+                });
+            });
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_confirm_import_merge(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut c = ctrl.borrow_mut();
+                if let Some((tasks, _)) = c.pending_import.take() {
+                    let rep = c.state.merge_tasks(tasks);
+                    c.persist();
+                    c.refresh_ui(&ui);
+                    ui.set_import_modal_open(false);
+                    c.show_notice(
+                        &ui,
+                        format!(
+                            "Merged: {} added, {} updated, {} skipped",
+                            rep.added, rep.updated, rep.skipped
+                        ),
+                        false,
+                    );
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_confirm_import_replace(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut c = ctrl.borrow_mut();
+                if let Some((tasks, fname)) = c.pending_import.take() {
+                    let cnt = c.state.replace_tasks(tasks);
+                    c.selected_date = None;
+                    c.persist();
+                    c.refresh_ui(&ui);
+                    ui.set_import_modal_open(false);
+                    c.show_notice(&ui, format!("Replaced with {cnt} task(s) from {fname}"), false);
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_cancel_import(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ctrl.borrow_mut().pending_import = None;
+                ui.set_import_modal_open(false);
+            }
+        });
     }
 
-    fn resize_grip(&self, ui: &mut Ui, ctx: &Context, pal: Palette) {
-        if self.expanded || self.dragging_id.is_some() || self.has_modal() {
-            return;
+    // ── Non-Blocking True-Vector A4 KPI PDF Report Modal (Thread-Safe) ──
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_open_pdf_modal(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let c = ctrl.borrow();
+                ui.set_pdf_name(SharedString::from(&c.state.reporter_name));
+                ui.set_pdf_role(SharedString::from(&c.state.reporter_role));
+                ui.set_pdf_dept(SharedString::from(&c.state.reporter_dept));
+                ui.set_pdf_period_index(1);
+                ui.set_pdf_scope_index(0);
+                ui.set_pdf_modal_open(true);
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_submit_pdf_export(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let name = ui.get_pdf_name().trim().to_string();
+            if name.is_empty() {
+                return;
+            }
+            let role = ui.get_pdf_role().trim().to_string();
+            let dept = ui.get_pdf_dept().trim().to_string();
+            let period = ReportPeriod::ALL
+                .get(ui.get_pdf_period_index().max(0) as usize)
+                .copied()
+                .unwrap_or(ReportPeriod::ThisWeek);
+            let scope = ReportScope::ALL
+                .get(ui.get_pdf_scope_index().max(0) as usize)
+                .copied()
+                .unwrap_or(ReportScope::All);
+
+            ui.set_pdf_modal_open(false);
+
+            let (tasks_snapshot, was_pinned) = {
+                let mut c = ctrl.borrow_mut();
+                c.state.reporter_name = name.clone();
+                c.state.reporter_role = role.clone();
+                c.state.reporter_dept = dept.clone();
+                c.persist();
+                (c.state.tasks.clone(), c.state.pinned)
+            };
+
+            if was_pinned {
+                apply_always_on_top(&ui, false);
+            }
+
+            let default_fname =
+                format!("TickyNote_KPI_Report_{}.pdf", Local::now().format("%Y-%m-%d"));
+            let cfg = ReportConfig {
+                author_name: name,
+                author_role: role,
+                author_dept: dept,
+                period,
+                scope,
+            };
+
+            let ui_thread_weak = ui_weak.clone();
+
+            std::thread::spawn(move || {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Save KPI Report (PDF)")
+                    .set_file_name(&default_fname)
+                    .add_filter("PDF Document", &["pdf"])
+                    .save_file();
+
+                let outcome = picked.map(|path| {
+                    let out_name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("report.pdf")
+                        .to_string();
+                    generate_kpi_pdf(&path, &tasks_snapshot, &cfg)
+                        .map(|pages| format!("Exported {pages}-page vector KPI PDF to {out_name}"))
+                });
+
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_thread_weak.upgrade() {
+                        if was_pinned {
+                            apply_always_on_top(&ui, true);
+                        }
+                        if let Some(res) = outcome {
+                            match res {
+                                Ok(msg) => ui.invoke_show_status_notice(msg.into(), false),
+                                Err(err) => ui.invoke_show_status_notice(err.into(), true),
+                            }
+                        }
+                    }
+                });
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_cancel_pdf_modal(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_pdf_modal_open(false);
+            }
+        });
+    }
+
+    // ── Notice Auto-Dismiss Timer ──
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_tick_notice(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut c = ctrl.borrow_mut();
+                if let Some(until) = c.notice_until {
+                    if Instant::now() >= until {
+                        c.notice_until = None;
+                        ui.set_notice_visible(false);
+                    }
+                }
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_dismiss_notice(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ctrl.borrow_mut().notice_until = None;
+                ui.set_notice_visible(false);
+            }
+        });
+    }
+
+    ui.run()?;
+    ctrl.borrow().persist();
+    Ok(())
+}
+
+/// Computes responsive minimal window size & font scale from the primary monitor's work area
+/// and anchors the outer window frame cleanly at the bottom-right corner above the taskbar.
+fn configure_responsive_window(ui: &AppWindow, ctrl: &Rc<RefCell<UiController>>) {
+    let (dark, pinned) = {
+        let c = ctrl.borrow();
+        (c.state.dark_mode, c.state.pinned)
+    };
+
+    let mut applied = None;
+    ui.window().with_winit_window(|winit_win| {
+        let scale_factor = winit_win.scale_factor() as f32;
+        let (work_left, work_top, work_right, work_bottom) =
+            desktop_work_area(winit_win, scale_factor);
+
+        let screen_w = (work_right - work_left).max(800.0);
+        let screen_h = (work_bottom - work_top).max(600.0);
+
+        let min_w = (screen_w * 0.25).clamp(385.0, 480.0).round();
+        let min_h = (screen_h * 0.62).clamp(520.0, 720.0).round();
+        let font_scale = (screen_h / 920.0).clamp(0.95, 1.20);
+
+        let inner_px = winit_win.inner_size();
+        let outer_px = winit_win.outer_size();
+        let chrome_w = ((outer_px.width.saturating_sub(inner_px.width)) as f32 / scale_factor)
+            .clamp(0.0, 32.0);
+        let chrome_h = ((outer_px.height.saturating_sub(inner_px.height)) as f32 / scale_factor)
+            .clamp(24.0, 64.0);
+
+        let outer_w = min_w + chrome_w;
+        let outer_h = min_h + chrome_h;
+
+        let pos_x = (work_right - outer_w - 12.0).max(work_left + 8.0);
+        let pos_y = (work_bottom - outer_h - 12.0).max(work_top + 8.0);
+
+        let _ = winit_win.request_inner_size(i_slint_backend_winit::winit::dpi::LogicalSize::new(
+            min_w, min_h,
+        ));
+        winit_win.set_outer_position(i_slint_backend_winit::winit::dpi::LogicalPosition::new(
+            pos_x, pos_y,
+        ));
+
+        if pinned {
+            winit_win.set_window_level(i_slint_backend_winit::winit::window::WindowLevel::AlwaysOnTop);
         }
-        let win = ctx.content_rect();
-        let rect = Rect::from_min_max(win.max - vec2(20.0, 20.0), win.max - vec2(2.0, 2.0));
-        let resp = ui
-            .interact(rect, ui.make_persistent_id("resize_grip"), Sense::drag())
-            .on_hover_cursor(CursorIcon::ResizeNwSe);
-        if resp.drag_started_by(PointerButton::Primary) {
-            ctx.send_viewport_cmd(ViewportCommand::BeginResize(egui::ResizeDirection::SouthEast));
-        }
-        let st = Stroke::new(1.2, pal.dim);
-        let br = rect.max - vec2(4.0, 4.0);
-        for k in [4.0, 8.0, 12.0] {
-            ui.painter().line_segment([br + vec2(-k, 0.0), br + vec2(0.0, -k)], st);
-        }
+
+        applied = Some((min_w, min_h, font_scale, pos_x, pos_y));
+    });
+
+    if let Some((min_w, min_h, font_scale, pos_x, pos_y)) = applied {
+        ui.set_base_ui_scale(font_scale);
+        ui.window().set_size(LogicalSize::new(min_w, min_h));
+        ui.window().set_position(LogicalPosition::new(pos_x, pos_y));
+    }
+
+    apply_native_titlebar_theme(ui, dark);
+}
+
+fn apply_always_on_top(ui: &AppWindow, pinned: bool) {
+    ui.window().with_winit_window(|winit_win| {
+        use i_slint_backend_winit::winit::window::WindowLevel;
+        winit_win.set_window_level(if pinned {
+            WindowLevel::AlwaysOnTop
+        } else {
+            WindowLevel::Normal
+        });
+    });
+}
+
+#[cfg(windows)]
+fn desktop_work_area(
+    _winit_win: &i_slint_backend_winit::winit::window::Window,
+    scale_factor: f32,
+) -> (f32, f32, f32, f32) {
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn SystemParametersInfoW(ui_action: u32, ui_param: u32, pv_param: *mut Rect, f_win_ini: u32) -> i32;
+    }
+    let mut r = Rect { left: 0, top: 0, right: 1920, bottom: 1040 };
+    unsafe {
+        SystemParametersInfoW(0x0030 /* SPI_GETWORKAREA */, 0, &mut r, 0);
+    }
+    (
+        r.left as f32 / scale_factor,
+        r.top as f32 / scale_factor,
+        r.right as f32 / scale_factor,
+        r.bottom as f32 / scale_factor,
+    )
+}
+
+#[cfg(not(windows))]
+fn desktop_work_area(
+    winit_win: &i_slint_backend_winit::winit::window::Window,
+    scale_factor: f32,
+) -> (f32, f32, f32, f32) {
+    if let Some(m) = winit_win.current_monitor() {
+        let pos = m.position();
+        let size = m.size();
+        let left = pos.x as f32 / scale_factor;
+        let top = pos.y as f32 / scale_factor;
+        let right = left + size.width as f32 / scale_factor;
+        let bottom = top + (size.height as f32 / scale_factor) - 44.0;
+        (left, top, right, bottom)
+    } else {
+        (0.0, 0.0, 1440.0, 860.0)
     }
 }
 
-impl eframe::App for StickyApp {
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        egui::Rgba::TRANSPARENT.to_array()
+#[cfg(windows)]
+fn apply_native_titlebar_theme(ui: &AppWindow, dark: bool) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(hwnd: isize, attr: u32, val: *const i32, size: u32) -> i32;
     }
-
-    fn ui(&mut self, root: &mut Ui, _frame: &mut eframe::Frame) {
-        let ctx = &root.ctx().clone();
-        self.place_near_right_edge(ctx);
-
-        if self.theme_applied != Some(self.state.dark_mode) {
-            apply_theme(ctx, self.state.dark_mode);
-            self.theme_applied = Some(self.state.dark_mode);
-        }
-        let pal = Palette::of(self.state.dark_mode);
-
-        if self.settle_frames > 0 {
-            self.settle_frames -= 1;
-        } else if self.expanded {
-            if let Some(false) = ctx.input(|i| i.viewport().maximized) {
-                self.expanded = false;
+    ui.window().with_winit_window(|winit_win| {
+        if let Ok(RawWindowHandle::Win32(h)) = winit_win.window_handle().map(|wh| wh.as_raw()) {
+            let use_dark: i32 = if dark { 1 } else { 0 };
+            unsafe {
+                let _ = DwmSetWindowAttribute(h.hwnd.get(), 20, &use_dark, 4);
+                let _ = DwmSetWindowAttribute(h.hwnd.get(), 19, &use_dark, 4);
             }
         }
-
-        self.apply_window_shape(ctx);
-        let (outer_margin, radius) = if self.expanded {
-            (Margin::ZERO, 0)
-        } else if SHAPED {
-            (Margin { left: 0, right: 0, top: 1, bottom: 0 }, WINDOW_RADIUS)
-        } else {
-            (Margin::same(8), WINDOW_RADIUS)
-        };
-
-        egui::CentralPanel::default()
-            .frame(Frame::NONE.inner_margin(outer_margin))
-            .show(root, |ui| {
-                let frame_out = Frame::new()
-                    .fill(pal.bg)
-                    .corner_radius(CornerRadius::same(radius))
-                    .stroke(Stroke::new(1.0, pal.border))
-                    .shadow(Shadow {
-                        offset: [0, 2],
-                        blur: 8,
-                        spread: 0,
-                        color: Color32::from_black_alpha(if self.expanded || SHAPED { 0 } else { 80 }),
-                    })
-                    .inner_margin(Margin::symmetric(12, 8))
-                    .show(ui, |ui| {
-                        ui.set_min_size(ui.available_size());
-
-                        self.title_bar(ui, ctx, pal);
-                        let pal = Palette::of(self.state.dark_mode);
-
-                        let sep = ui.available_rect_before_wrap();
-                        ui.painter().hline(
-                            sep.x_range(),
-                            sep.top(),
-                            Stroke::new(1.0, pal.border),
-                        );
-                        ui.add_space(8.0);
-
-                        if self.expanded {
-                            let avail = ui.available_rect_before_wrap();
-                            let side_w = 280.0_f32.min(avail.width() * 0.4);
-                            let left = Rect::from_min_max(
-                                avail.min,
-                                pos2(avail.max.x - side_w - 16.0, avail.max.y),
-                            );
-                            let right = Rect::from_min_max(pos2(avail.max.x - side_w, avail.min.y), avail.max);
-                            ui.scope_builder(UiBuilder::new().max_rect(left), |ui| {
-                                self.list_pane(ui, ctx, pal);
-                            });
-                            ui.scope_builder(UiBuilder::new().max_rect(right), |ui| {
-                                self.sidebar(ui, ctx, pal);
-                            });
-                        } else {
-                            self.list_pane(ui, ctx, pal);
-                        }
-                    });
-
-                let pal = Palette::of(self.state.dark_mode);
-                let area = frame_out.response.rect;
-                if self.pdf_modal.is_some() {
-                    self.pdf_export_modal(ui, ctx, pal, area);
-                } else if self.pending_import.is_some() {
-                    self.import_confirm_modal(ui, ctx, pal, area);
-                } else {
-                    self.resize_grip(ui, ctx, pal);
-                }
-            });
-    }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.persist();
-    }
+    });
 }
+
+#[cfg(not(windows))]
+fn apply_native_titlebar_theme(_ui: &AppWindow, _dark: bool) {}

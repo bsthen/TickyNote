@@ -1,22 +1,23 @@
-//! Executive A4 KPI Report generator with multi-page pagination and sign-off footer.
+//! Executive True-Vector A4 KPI Report generator with selectable text, charts, and pagination.
 
-mod canvas;
 mod charts;
+mod fonts;
 mod pdf;
 
 use crate::models::{logo_rgba, Status, Task, VERSION};
-use canvas::{
-    Canvas, Rgba, ACCENT_GOLD, BLUE, BORDER_LIGHT, CARD_BG, GREEN, INK_DARK, INK_MUTED,
-};
 use charts::{draw_charts_section, draw_kpi_cards};
 use chrono::{Datelike, Duration, Local, NaiveDate};
-use pdf::{assemble_pdf, PAGE_H, PAGE_W};
+use fonts::FontBook;
+use pdf::{
+    assemble_vector_pdf, Rgba, VectorPage, ACCENT_GOLD, BLUE, BORDER_LIGHT, CARD_BG, GREEN,
+    INK_DARK, INK_MUTED, PAGE_H, PAGE_W,
+};
 use std::{fs, path::Path};
 
-const MARGIN_X: f32 = 64.0;
-const MARGIN_TOP: f32 = 56.0;
-const MARGIN_BOTTOM: f32 = 72.0;
-const CONTENT_W: f32 = PAGE_W as f32 - MARGIN_X * 2.0;
+const MARGIN_X: f32 = 32.0;
+const MARGIN_TOP: f32 = 28.0;
+const MARGIN_BOTTOM: f32 = 36.0;
+const CONTENT_W: f32 = PAGE_W - MARGIN_X * 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReportPeriod {
@@ -114,11 +115,15 @@ pub fn generate_kpi_pdf(
         .filter(|t| config.period.matches(t, today))
         .collect();
 
-    let mut canvas = Canvas::new()?;
-    let mut encoded_pages: Vec<Vec<u8>> = Vec::new();
+    let mut fonts = FontBook::load_system()?;
+    let logo = logo_rgba(128);
+    let has_logo = logo.is_some();
+
+    let mut pages: Vec<VectorPage> = Vec::new();
+    let mut page = VectorPage::new();
 
     // 1. Header
-    let mut y = draw_page_header(&mut canvas, config, today, &generated_at, true);
+    let mut y = draw_page_header(&mut page, &mut fonts, config, today, &generated_at, true, has_logo);
 
     // 2. 4 KPI Summary Cards
     let total = period_tasks.len();
@@ -149,7 +154,8 @@ pub fn generate_kpi_pdf(
         .count();
 
     y = draw_kpi_cards(
-        &mut canvas,
+        &mut page,
+        &mut fonts,
         MARGIN_X,
         CONTENT_W,
         y,
@@ -159,11 +165,12 @@ pub fn generate_kpi_pdf(
         pending_tasks.len(),
         overdue_urgent,
     );
-    y += 22.0;
+    y += 14.0;
 
     // 3. Visual Charts (Donut + Daily Productivity Bar Chart)
     y = draw_charts_section(
-        &mut canvas,
+        &mut page,
+        &mut fonts,
         MARGIN_X,
         CONTENT_W,
         y,
@@ -171,7 +178,7 @@ pub fn generate_kpi_pdf(
         config.period,
         today,
     );
-    y += 28.0;
+    y += 18.0;
 
     // 4. Structured Task Breakdown Tables
     let show_completed = matches!(config.scope, ReportScope::All | ReportScope::CompletedOnly);
@@ -179,8 +186,9 @@ pub fn generate_kpi_pdf(
 
     if show_completed {
         y = draw_task_table(
-            &mut canvas,
-            &mut encoded_pages,
+            &mut page,
+            &mut pages,
+            &mut fonts,
             y,
             config,
             today,
@@ -189,14 +197,15 @@ pub fn generate_kpi_pdf(
             GREEN,
             &done_tasks,
             true,
-        )?;
-        y += 24.0;
+        );
+        y += 16.0;
     }
 
     if show_pending {
         y = draw_task_table(
-            &mut canvas,
-            &mut encoded_pages,
+            &mut page,
+            &mut pages,
+            &mut fonts,
             y,
             config,
             today,
@@ -205,123 +214,133 @@ pub fn generate_kpi_pdf(
             BLUE,
             &pending_tasks,
             false,
-        )?;
-        y += 24.0;
+        );
+        y += 16.0;
     }
 
     // 5. Sign-off Box at bottom of final page
-    if y + 130.0 > PAGE_H as f32 - MARGIN_BOTTOM {
-        encoded_pages.push(canvas.encode_rgb_flate()?);
-        canvas.reset_page();
-        y = draw_page_header(&mut canvas, config, today, &generated_at, false);
+    if y + 76.0 > PAGE_H - MARGIN_BOTTOM {
+        pages.push(page);
+        page = VectorPage::new();
+        y = draw_page_header(&mut page, &mut fonts, config, today, &generated_at, false, false);
     }
-    draw_sign_off_box(&mut canvas, y, config, today);
+    draw_sign_off_box(&mut page, &mut fonts, y, config, today);
 
-    encoded_pages.push(canvas.encode_rgb_flate()?);
-    let page_count = encoded_pages.len();
-    let pdf_bytes = assemble_pdf(&encoded_pages);
+    pages.push(page);
+    let page_count = pages.len();
+
+    let logo_ref = logo.as_deref().map(|bytes| (bytes, 128u32, 128u32));
+    let pdf_bytes = assemble_vector_pdf(&pages, &fonts, logo_ref)?;
 
     fs::write(path, pdf_bytes).map_err(|e| format!("Failed to save PDF: {e}"))?;
     Ok(page_count)
 }
 
 fn draw_page_header(
-    c: &mut Canvas,
+    p: &mut VectorPage,
+    fonts: &mut FontBook,
     config: &ReportConfig,
     today: NaiveDate,
     generated_at: &str,
     full_header: bool,
+    has_logo: bool,
 ) -> f32 {
     let y = MARGIN_TOP;
-    c.fill_rounded_rect(MARGIN_X, y, CONTENT_W, 6.0, 3.0, ACCENT_GOLD);
+    p.fill_rounded_rect(MARGIN_X, y, CONTENT_W, 3.5, 1.8, ACCENT_GOLD);
 
     if !full_header {
-        c.draw_text(
+        p.draw_text(
+            fonts,
             &format!(
                 "WORK & KPI PERFORMANCE REPORT  ·  {}",
                 config.author_name.trim()
             ),
             MARGIN_X,
-            y + 18.0,
-            CONTENT_W - 220.0,
-            12.0,
-            16.0,
+            y + 10.0,
+            CONTENT_W - 140.0,
+            8.0,
+            11.0,
             true,
             INK_MUTED,
             true,
         );
-        c.draw_text_right(
+        p.draw_text_right(
+            fonts,
             &config.period.range_text(today),
             MARGIN_X + CONTENT_W,
-            y + 18.0,
-            210.0,
-            12.0,
-            16.0,
+            y + 10.0,
+            135.0,
+            8.0,
+            11.0,
             false,
             INK_MUTED,
         );
-        return y + 48.0;
+        return y + 28.0;
     }
 
-    let top = y + 20.0;
+    let top = y + 12.0;
     let mut title_x = MARGIN_X;
-    if let Some(logo) = logo_rgba(48) {
-        c.draw_rgba_image(&logo, 48, 48, MARGIN_X, top + 2.0, 44.0);
-        title_x += 56.0;
+    if has_logo {
+        p.draw_logo(MARGIN_X, top + 1.0, 26.0);
+        title_x += 34.0;
     }
 
-    c.draw_text(
+    p.draw_text(
+        fonts,
         "WORK & KPI PERFORMANCE REPORT",
         title_x,
         top,
-        620.0,
-        22.0,
-        28.0,
+        305.0,
+        13.5,
+        17.0,
         true,
         INK_DARK,
         true,
     );
-    c.draw_text(
+    p.draw_text(
+        fonts,
         &format!(
             "Period: {} ({})   ·   Generated: {generated_at}",
             config.period.label(),
             config.period.range_text(today)
         ),
         title_x,
-        top + 32.0,
-        620.0,
-        12.5,
-        16.0,
+        top + 19.0,
+        305.0,
+        7.8,
+        10.5,
         false,
         INK_MUTED,
         true,
     );
 
     // Right Identity Card (Prepared by User)
-    let id_w = 340.0;
-    let id_h = 68.0;
+    let id_w = 182.0;
+    let id_h = 42.0;
     let id_x = MARGIN_X + CONTENT_W - id_w;
-    c.fill_rounded_rect(id_x, top - 4.0, id_w, id_h, 8.0, CARD_BG);
-    c.stroke_rounded_rect(id_x, top - 4.0, id_w, id_h, 8.0, 1.2, BORDER_LIGHT);
+    p.fill_rounded_rect(id_x, top - 2.0, id_w, id_h, 5.0, CARD_BG);
+    p.stroke_rounded_rect(id_x, top - 2.0, id_w, id_h, 5.0, 0.8, BORDER_LIGHT);
 
-    c.draw_text(
+    p.draw_text(
+        fonts,
         "PREPARED BY",
-        id_x + 14.0,
-        top + 4.0,
-        id_w - 28.0,
-        10.0,
-        13.0,
+        id_x + 9.0,
+        top + 2.5,
+        id_w - 18.0,
+        6.2,
+        8.0,
         true,
         INK_MUTED,
         true,
     );
-    c.draw_text(
+    p.draw_text(
+        fonts,
         config.author_name.trim(),
-        id_x + 14.0,
-        top + 20.0,
-        id_w - 28.0,
-        15.0,
-        19.0,
+        id_x + 9.0,
+        top + 12.0,
+        id_w - 18.0,
+        9.5,
+        12.0,
         true,
         INK_DARK,
         true,
@@ -339,25 +358,27 @@ fn draw_page_header(
     } else {
         meta_parts.join("  ·  ")
     };
-    c.draw_text(
+    p.draw_text(
+        fonts,
         &meta_line,
-        id_x + 14.0,
-        top + 42.0,
-        id_w - 28.0,
-        11.5,
-        15.0,
+        id_x + 9.0,
+        top + 25.5,
+        id_w - 18.0,
+        7.2,
+        9.5,
         false,
         INK_MUTED,
         true,
     );
 
-    top + id_h + 18.0
+    top + id_h + 12.0
 }
 
 #[allow(clippy::too_many_arguments)]
 fn draw_task_table(
-    c: &mut Canvas,
-    encoded_pages: &mut Vec<Vec<u8>>,
+    page: &mut VectorPage,
+    pages: &mut Vec<VectorPage>,
+    fonts: &mut FontBook,
     mut y: f32,
     config: &ReportConfig,
     today: NaiveDate,
@@ -366,125 +387,129 @@ fn draw_task_table(
     badge_color: Rgba,
     tasks: &[&Task],
     is_completed_table: bool,
-) -> Result<f32, String> {
-    if y + 90.0 > PAGE_H as f32 - MARGIN_BOTTOM {
-        encoded_pages.push(c.encode_rgb_flate()?);
-        c.reset_page();
-        y = draw_page_header(c, config, today, generated_at, false);
+) -> f32 {
+    if y + 54.0 > PAGE_H - MARGIN_BOTTOM {
+        pages.push(std::mem::replace(page, VectorPage::new()));
+        y = draw_page_header(page, fonts, config, today, generated_at, false, false);
     }
 
-    c.fill_rounded_rect(MARGIN_X, y + 2.0, 6.0, 20.0, 3.0, badge_color);
-    c.draw_text(
+    page.fill_rounded_rect(MARGIN_X, y + 1.0, 3.5, 12.5, 1.8, badge_color);
+    page.draw_text(
+        fonts,
         &format!("{section_title} ({})", tasks.len()),
-        MARGIN_X + 16.0,
+        MARGIN_X + 10.0,
         y,
-        CONTENT_W - 20.0,
-        15.5,
-        22.0,
+        CONTENT_W - 14.0,
+        9.5,
+        13.5,
         true,
         INK_DARK,
         true,
     );
-    y += 30.0;
+    y += 18.5;
 
-    y = draw_table_column_header(c, y, is_completed_table);
+    y = draw_table_column_header(page, fonts, y, is_completed_table);
 
     if tasks.is_empty() {
-        c.fill_rect(MARGIN_X, y, CONTENT_W, 40.0, CARD_BG);
-        c.draw_text(
+        page.fill_rect(MARGIN_X, y, CONTENT_W, 24.0, CARD_BG);
+        page.draw_text(
+            fonts,
             "No tasks in this category for the selected period.",
-            MARGIN_X + 14.0,
-            y + 11.0,
-            CONTENT_W - 28.0,
-            13.0,
-            18.0,
+            MARGIN_X + 10.0,
+            y + 6.5,
+            CONTENT_W - 20.0,
+            8.0,
+            11.0,
             false,
             INK_MUTED,
             true,
         );
-        return Ok(y + 40.0);
+        return y + 24.0;
     }
 
-    let col_num_w = 42.0;
-    let col_prio_w = 115.0;
-    let col_due_w = 125.0;
-    let col_end_w = 155.0;
-    let col_desc_w = CONTENT_W - col_num_w - col_prio_w - col_due_w - col_end_w - 36.0;
+    let col_num_w = 24.0;
+    let col_prio_w = 68.0;
+    let col_due_w = 74.0;
+    let col_end_w = 92.0;
+    let col_desc_w = CONTENT_W - col_num_w - col_prio_w - col_due_w - col_end_w - 20.0;
 
     for (idx, task) in tasks.iter().enumerate() {
         let clean_title = task.text.replace(['\r', '\n'], " ");
-        let (_, text_h) = c.draw_text(
+        let (_, text_h) = page.draw_text(
+            fonts,
             &clean_title,
             0.0,
             0.0,
             col_desc_w,
-            14.0,
-            19.0,
+            8.8,
+            12.0,
             false,
             INK_DARK,
             false,
         );
-        let row_h = (text_h + 18.0).max(38.0);
+        let row_h = (text_h + 11.0).max(23.0);
 
-        if y + row_h > PAGE_H as f32 - MARGIN_BOTTOM {
-            encoded_pages.push(c.encode_rgb_flate()?);
-            c.reset_page();
-            y = draw_page_header(c, config, today, generated_at, false);
-            c.draw_text(
+        if y + row_h > PAGE_H - MARGIN_BOTTOM {
+            pages.push(std::mem::replace(page, VectorPage::new()));
+            y = draw_page_header(page, fonts, config, today, generated_at, false, false);
+            page.draw_text(
+                fonts,
                 &format!("{section_title} (CONTINUED)"),
                 MARGIN_X,
                 y,
                 CONTENT_W,
-                14.0,
-                18.0,
+                8.5,
+                11.5,
                 true,
                 INK_MUTED,
                 true,
             );
-            y += 24.0;
-            y = draw_table_column_header(c, y, is_completed_table);
+            y += 15.0;
+            y = draw_table_column_header(page, fonts, y, is_completed_table);
         }
 
         if idx % 2 == 1 {
-            c.fill_rect(MARGIN_X, y, CONTENT_W, row_h, CARD_BG);
+            page.fill_rect(MARGIN_X, y, CONTENT_W, row_h, CARD_BG);
         }
-        c.draw_line(
+        page.draw_line(
             MARGIN_X,
             y + row_h,
             MARGIN_X + CONTENT_W,
             y + row_h,
-            1.0,
+            0.6,
             BORDER_LIGHT,
         );
 
-        let text_y = y + 9.0;
-        let mut cx = MARGIN_X + 12.0;
+        let text_y = y + 5.5;
+        let mut cx = MARGIN_X + 8.0;
 
-        c.draw_text(
+        page.draw_text(
+            fonts,
             &format!("{}", idx + 1),
             cx,
             text_y,
             col_num_w,
-            13.5,
-            18.0,
+            8.5,
+            11.5,
             false,
             INK_MUTED,
             true,
         );
         cx += col_num_w;
 
-        c.draw_text(
+        page.draw_text(
+            fonts,
             &clean_title,
             cx,
             text_y,
             col_desc_w,
-            14.0,
-            19.0,
+            8.8,
+            12.0,
             false,
             INK_DARK,
             true,
         );
-        cx += col_desc_w + 12.0;
+        cx += col_desc_w + 8.0;
 
         let prio_rgb = match task.status {
             Status::Normal => INK_MUTED,
@@ -495,13 +520,14 @@ fn draw_task_table(
             Status::Urgent => (210, 35, 35),
             Status::OnHold => (116, 58, 230),
         };
-        c.draw_text(
+        page.draw_text(
+            fonts,
             task.status.label(),
             cx,
             text_y,
             col_prio_w,
-            13.0,
-            18.0,
+            8.2,
+            11.5,
             true,
             prio_rgb,
             true,
@@ -513,13 +539,14 @@ fn draw_task_table(
             .map(|d| d.format("%d %b %Y").to_string())
             .unwrap_or_else(|| "No date".to_string());
         let overdue = !task.done && task.date.is_some_and(|d| d < today);
-        c.draw_text(
+        page.draw_text(
+            fonts,
             &due_str,
             cx,
             text_y,
             col_due_w,
-            13.0,
-            18.0,
+            8.2,
+            11.5,
             overdue,
             if overdue { (210, 35, 35) } else { INK_MUTED },
             true,
@@ -534,15 +561,16 @@ fn draw_task_table(
             } else {
                 ("LATE", (254, 243, 199, 255), (180, 83, 9))
             };
-            c.fill_rounded_rect(cx, text_y - 1.0, 74.0, 20.0, 5.0, tag_bg);
-            c.draw_text_centered(tag, cx + 37.0, text_y + 2.0, 70.0, 10.5, 14.0, true, tag_fg);
-            c.draw_text(
+            page.fill_rounded_rect(cx, text_y - 0.5, 44.0, 12.5, 3.0, tag_bg);
+            page.draw_text_centered(fonts, tag, cx + 22.0, text_y + 1.5, 42.0, 6.5, 8.5, true, tag_fg);
+            page.draw_text(
+                fonts,
                 &done_date.format("%d %b").to_string(),
-                cx + 82.0,
-                text_y + 1.0,
-                70.0,
-                12.0,
-                16.0,
+                cx + 49.0,
+                text_y + 0.5,
+                42.0,
+                7.5,
+                10.0,
                 false,
                 INK_MUTED,
                 true,
@@ -555,43 +583,49 @@ fn draw_task_table(
             } else {
                 ("ACTIVE", (219, 234, 254, 255), (29, 78, 216))
             };
-            c.fill_rounded_rect(cx, text_y - 1.0, 92.0, 20.0, 5.0, tag_bg);
-            c.draw_text_centered(tag, cx + 46.0, text_y + 2.0, 88.0, 10.5, 14.0, true, tag_fg);
+            page.fill_rounded_rect(cx, text_y - 0.5, 56.0, 12.5, 3.0, tag_bg);
+            page.draw_text_centered(fonts, tag, cx + 28.0, text_y + 1.5, 54.0, 6.5, 8.5, true, tag_fg);
         }
 
         y += row_h;
     }
 
-    Ok(y)
+    y
 }
 
-fn draw_table_column_header(c: &mut Canvas, y: f32, is_completed_table: bool) -> f32 {
-    let h = 32.0;
-    c.fill_rounded_rect(MARGIN_X, y, CONTENT_W, h, 6.0, (241, 245, 249, 255));
+fn draw_table_column_header(
+    p: &mut VectorPage,
+    fonts: &mut FontBook,
+    y: f32,
+    is_completed_table: bool,
+) -> f32 {
+    let h = 20.0;
+    p.fill_rounded_rect(MARGIN_X, y, CONTENT_W, h, 4.0, (241, 245, 249, 255));
 
-    let col_num_w = 42.0;
-    let col_prio_w = 115.0;
-    let col_due_w = 125.0;
-    let col_end_w = 155.0;
-    let col_desc_w = CONTENT_W - col_num_w - col_prio_w - col_due_w - col_end_w - 36.0;
+    let col_num_w = 24.0;
+    let col_prio_w = 68.0;
+    let col_due_w = 74.0;
+    let col_end_w = 92.0;
+    let col_desc_w = CONTENT_W - col_num_w - col_prio_w - col_due_w - col_end_w - 20.0;
 
-    let ty = y + 8.0;
-    let mut cx = MARGIN_X + 12.0;
-    c.draw_text("#", cx, ty, col_num_w, 12.0, 16.0, true, INK_MUTED, true);
+    let ty = y + 5.0;
+    let mut cx = MARGIN_X + 8.0;
+    p.draw_text(fonts, "#", cx, ty, col_num_w, 7.2, 9.5, true, INK_MUTED, true);
     cx += col_num_w;
-    c.draw_text("TASK DESCRIPTION", cx, ty, col_desc_w, 12.0, 16.0, true, INK_MUTED, true);
-    cx += col_desc_w + 12.0;
-    c.draw_text("PRIORITY", cx, ty, col_prio_w, 12.0, 16.0, true, INK_MUTED, true);
+    p.draw_text(fonts, "TASK DESCRIPTION", cx, ty, col_desc_w, 7.2, 9.5, true, INK_MUTED, true);
+    cx += col_desc_w + 8.0;
+    p.draw_text(fonts, "PRIORITY", cx, ty, col_prio_w, 7.2, 9.5, true, INK_MUTED, true);
     cx += col_prio_w;
-    c.draw_text("DUE DATE", cx, ty, col_due_w, 12.0, 16.0, true, INK_MUTED, true);
+    p.draw_text(fonts, "DUE DATE", cx, ty, col_due_w, 7.2, 9.5, true, INK_MUTED, true);
     cx += col_due_w;
-    c.draw_text(
+    p.draw_text(
+        fonts,
         if is_completed_table { "DELIVERY" } else { "STATUS" },
         cx,
         ty,
         col_end_w,
-        12.0,
-        16.0,
+        7.2,
+        9.5,
         true,
         INK_MUTED,
         true,
@@ -600,85 +634,97 @@ fn draw_table_column_header(c: &mut Canvas, y: f32, is_completed_table: bool) ->
     y + h
 }
 
-fn draw_sign_off_box(c: &mut Canvas, y: f32, config: &ReportConfig, today: NaiveDate) {
-    let box_h = 112.0;
-    c.fill_rounded_rect(MARGIN_X, y, CONTENT_W, box_h, 10.0, CARD_BG);
-    c.stroke_rounded_rect(MARGIN_X, y, CONTENT_W, box_h, 10.0, 1.5, BORDER_LIGHT);
+fn draw_sign_off_box(
+    p: &mut VectorPage,
+    fonts: &mut FontBook,
+    y: f32,
+    config: &ReportConfig,
+    today: NaiveDate,
+) {
+    let box_h = 66.0;
+    p.fill_rounded_rect(MARGIN_X, y, CONTENT_W, box_h, 6.0, CARD_BG);
+    p.stroke_rounded_rect(MARGIN_X, y, CONTENT_W, box_h, 6.0, 0.8, BORDER_LIGHT);
 
     let mid_x = MARGIN_X + CONTENT_W * 0.5;
 
-    c.draw_text(
+    p.draw_text(
+        fonts,
         "PREPARED BY",
-        MARGIN_X + 20.0,
-        y + 14.0,
-        240.0,
-        11.5,
-        15.0,
+        MARGIN_X + 14.0,
+        y + 8.0,
+        150.0,
+        7.0,
+        9.0,
         true,
         INK_MUTED,
         true,
     );
-    c.draw_text(
+    p.draw_text(
+        fonts,
         config.author_name.trim(),
-        MARGIN_X + 20.0,
-        y + 34.0,
-        mid_x - MARGIN_X - 40.0,
-        16.0,
-        20.0,
+        MARGIN_X + 14.0,
+        y + 20.0,
+        mid_x - MARGIN_X - 28.0,
+        10.5,
+        13.5,
         true,
         INK_DARK,
         true,
     );
-    c.draw_text(
+    p.draw_text(
+        fonts,
         &format!("Date: {}", today.format("%d %B %Y")),
-        MARGIN_X + 20.0,
-        y + 62.0,
-        240.0,
-        12.5,
-        16.0,
+        MARGIN_X + 14.0,
+        y + 38.0,
+        160.0,
+        7.8,
+        10.0,
         false,
         INK_MUTED,
         true,
     );
 
-    c.draw_text(
+    p.draw_text(
+        fonts,
         "REVIEWED / APPROVED BY",
-        mid_x + 20.0,
-        y + 14.0,
-        260.0,
-        11.5,
-        15.0,
+        mid_x + 14.0,
+        y + 8.0,
+        170.0,
+        7.0,
+        9.0,
         true,
         INK_MUTED,
         true,
     );
-    c.draw_line(
-        mid_x + 20.0,
-        y + 58.0,
-        MARGIN_X + CONTENT_W - 24.0,
-        y + 58.0,
-        1.2,
+    p.draw_line(
+        mid_x + 14.0,
+        y + 36.0,
+        MARGIN_X + CONTENT_W - 16.0,
+        y + 36.0,
+        0.7,
         (160, 170, 185, 255),
     );
-    c.draw_text(
+    p.draw_text(
+        fonts,
         "Signature & Date",
-        mid_x + 20.0,
-        y + 66.0,
-        200.0,
-        12.0,
-        15.0,
+        mid_x + 14.0,
+        y + 41.0,
+        130.0,
+        7.5,
+        9.5,
         false,
         INK_MUTED,
         true,
     );
 
-    c.draw_text_centered(
+    p.draw_text_centered(
+        fonts,
         &format!("Generated by TickyNote v{VERSION}"),
-        PAGE_W as f32 * 0.5,
-        PAGE_H as f32 - 44.0,
-        360.0,
-        11.5,
-        15.0,
+        PAGE_W * 0.5,
+        PAGE_H - 24.0,
+        220.0,
+        7.2,
+        9.5,
         false,
         INK_MUTED,
     );

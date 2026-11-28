@@ -1,0 +1,1854 @@
+import { Palette, LineEdit, ScrollView, ComboBox } from "std-widgets.slint";
+
+export struct TaskItem {
+    id: int,
+    text: string,
+    emoji: string,
+    done: bool,
+    locked: bool,
+    status-label: string,
+    has-status: bool,
+    status-color: color,
+    card-tint: color,
+    border-tint: color,
+    date-label: string,
+    has-date: bool,
+    date-color: color,
+    meta-text: string,
+}
+
+export struct DateTabItem {
+    key: string,
+    label: string,
+    selected: bool,
+    is-future: bool,
+}
+
+component VectorIcon inherits Rectangle {
+    in property <string> commands;
+    in property <color> stroke-color: #ffffff;
+    in property <length> icon-size: 15px;
+    in property <length> stroke-w: 1.8px;
+
+    width: root.icon-size;
+    height: root.icon-size;
+
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.stroke-color;
+        stroke-width: root.stroke-w;
+        fill: transparent;
+        commands: root.commands;
+    }
+}
+
+component EnterpriseButton inherits Rectangle {
+    in property <string> label;
+    in property <string> icon-commands: "";
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    in property <float> scale: 1.0;
+    in property <color> accent-color;
+    in property <color> accent-text;
+    in property <color> card-color;
+    in property <color> card-hover;
+    in property <color> outline-color;
+    in property <color> text-color;
+    in property <color> dim-color;
+
+    callback clicked();
+
+    height: 30px * root.scale;
+    border-radius: 7px;
+    background: !root.enabled
+        ? (root.primary ? root.accent-color.transparentize(0.6) : root.card-color.transparentize(0.4))
+        : root.primary
+            ? (ta.has-hover ? root.accent-color.darker(0.08) : root.accent-color)
+            : (ta.has-hover ? root.card-hover : root.card-color);
+    border-width: root.primary ? 0px : 1px;
+    border-color: root.outline-color;
+
+    HorizontalLayout {
+        padding-left: 10px * root.scale;
+        padding-right: 10px * root.scale;
+        spacing: 6px * root.scale;
+        alignment: center;
+
+        if root.icon-commands != "" : VerticalLayout {
+            alignment: center;
+            VectorIcon {
+                commands: root.icon-commands;
+                stroke-color: !root.enabled ? root.dim-color : (root.primary ? root.accent-text : root.text-color);
+                icon-size: 13.5px * root.scale;
+                stroke-w: 1.9px;
+            }
+        }
+
+        if root.label != "" : Text {
+            text: root.label;
+            font-size: 12px * root.scale;
+            font-weight: root.primary ? 700 : 500;
+            color: !root.enabled ? root.dim-color : (root.primary ? root.accent-text : root.text-color);
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.not-allowed;
+        clicked => {
+            if (root.enabled) { root.clicked(); }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "TickyNote";
+    icon: @image-url("../assets/logo.png");
+    preferred-width: 400px;
+    preferred-height: 580px;
+    min-width: 370px;
+    min-height: 460px;
+
+    // Theme & Responsive Scaling Properties
+    in-out property <bool> dark-mode: true;
+    in-out property <bool> pinned: false;
+    in-out property <float> base-ui-scale: 1.0;
+
+    // Automatically activates full Enterprise Analytics Dashboard when maximized or widened
+    property <bool> is-wide: root.width >= 720px;
+    property <float> width-boost: Math.clamp((root.width - 400px) / 1800px, 0.0, 0.12);
+    property <float> scale: root.base-ui-scale + root.width-boost;
+
+    out property <float> current-scale: root.scale;
+    out property <bool> current-wide: root.is-wide;
+
+    // Enterprise Color Tokens
+    property <color> bg-color: root.dark-mode ? #181b20 : #f5f3ed;
+    property <color> surface-color: root.dark-mode ? #20242b : #ffffff;
+    property <color> card-color: root.dark-mode ? #262b34 : #ffffff;
+    property <color> card-hover: root.dark-mode ? #2f3540 : #f0ede4;
+    property <color> border-color: root.dark-mode ? #363d49 : #ded9cc;
+    property <color> text-color: root.dark-mode ? #eef0f4 : #1f2329;
+    property <color> dim-color: root.dark-mode ? #8b94a3 : #6e7582;
+    property <color> accent-color: root.dark-mode ? #f5c451 : #dfa012;
+    property <color> accent-text: root.dark-mode ? #1c180a : #241900;
+    property <color> danger-color: root.dark-mode ? #ef6b6b : #d64545;
+    property <color> success-color: root.dark-mode ? #46c285 : #169650;
+    property <color> info-color: root.dark-mode ? #60a5fa : #2563eb;
+    property <color> warn-color: root.dark-mode ? #fb923c : #d97706;
+    property <color> hold-color: root.dark-mode ? #a78bfa : #7c3aed;
+
+    // Vector SVG Path Library (24x24 viewbox)
+    property <string> ic-sun: "M 12 8 A 4 4 0 1 0 12 16 A 4 4 0 1 0 12 8 Z M 12 2 L 12 4 M 12 20 L 12 22 M 4.93 4.93 L 6.34 6.34 M 17.66 17.66 L 19.07 19.07 M 2 12 L 4 12 M 20 12 L 22 12 M 4.93 19.07 L 6.34 17.66 M 17.66 6.34 L 19.07 4.93";
+    property <string> ic-moon: "M 21 12.79 A 9 9 0 1 1 11.21 3 A 7 7 0 0 0 21 12.79 Z";
+    property <string> ic-pin: "M 12 17 L 12 22 M 5 17 L 19 17 L 17 11 L 17 5 L 18 5 L 18 3 L 6 3 L 6 5 L 7 5 L 7 11 Z";
+    property <string> ic-chart: "M 3 3 L 3 21 L 21 21 M 8 17 L 8 11 M 13 17 L 13 7 M 18 17 L 18 13";
+    property <string> ic-export: "M 21 15 L 21 19 A 2 2 0 0 1 19 21 L 5 21 A 2 2 0 0 1 3 19 L 3 15 M 17 8 L 12 3 L 7 8 M 12 3 L 12 15";
+    property <string> ic-import: "M 21 15 L 21 19 A 2 2 0 0 1 19 21 L 5 21 A 2 2 0 0 1 3 19 L 3 15 M 7 10 L 12 15 L 17 10 M 12 15 L 12 3";
+    property <string> ic-calendar: "M 5 4 L 19 4 A 2 2 0 0 1 21 6 L 21 20 A 2 2 0 0 1 19 22 L 5 22 A 2 2 0 0 1 3 20 L 3 6 A 2 2 0 0 1 5 4 Z M 16 2 L 16 6 M 8 2 L 8 6 M 3 10 L 21 10";
+    property <string> ic-lock: "M 7 11 L 17 11 A 2 2 0 0 1 19 13 L 19 20 A 2 2 0 0 1 17 22 L 7 22 A 2 2 0 0 1 5 20 L 5 13 A 2 2 0 0 1 7 11 Z M 8 11 L 8 7 A 4 4 0 0 1 16 7 L 16 11";
+    property <string> ic-check: "M 20 6 L 9 17 L 4 12";
+    property <string> ic-plus: "M 12 5 L 12 19 M 5 12 L 19 12";
+    property <string> ic-smile: "M 12 2 A 10 10 0 1 0 12 22 A 10 10 0 1 0 12 2 Z M 8 14 C 9.5 16 14.5 16 16 14 M 9 9 L 9 9.5 M 15 9 L 15 9.5";
+    property <string> ic-edit: "M 17 3 A 2.83 2.83 0 1 1 21 7 L 7.5 20.5 L 2 22 L 3.5 16.5 Z";
+    property <string> ic-close: "M 18 6 L 6 18 M 6 6 L 18 18";
+    property <string> ic-left: "M 15 18 L 9 12 L 15 6";
+    property <string> ic-right: "M 9 18 L 15 12 L 9 6";
+
+    background: root.bg-color;
+
+    // Header & Stats
+    in-out property <string> heading-date: "";
+    in-out property <string> done-summary: "0/0 done";
+    in-out property <float> progress-ratio: 0.0;
+    in-out property <int> total-count: 0;
+    in-out property <int> active-count: 0;
+    in-out property <int> done-count: 0;
+    in-out property <int> added-today-count: 0;
+    in-out property <int> completed-today-count: 0;
+    in-out property <string> on-time-rate-text: "—";
+    in-out property <int> urgent-high-count: 0;
+    in-out property <int> in-progress-count: 0;
+    in-out property <int> normal-low-count: 0;
+    in-out property <int> on-hold-count: 0;
+    in-out property <int> overdue-count: 0;
+    in-out property <string> version-text: "v0.1.6";
+
+    // Filter, Date Tabs & Drag-and-Drop State
+    in-out property <int> filter-index: 0;
+    in-out property <[DateTabItem]> date-tabs: [];
+    in-out property <[TaskItem]> tasks: [];
+    in-out property <bool> can-reorder: false;
+    in-out property <int> dragging-index: -1;
+    in-out property <int> drop-slot: -1;
+    in-out property <length> drag-dy: 0px;
+
+    // New Task Input
+    in-out property <string> new-text: "";
+    in-out property <string> new-emoji: "";
+    in-out property <int> new-status-index: 0;
+    in-out property <string> new-date-label: "Today";
+    in-out property <string> new-date-buf: "";
+
+    // Notification Banner
+    in-out property <bool> notice-visible: false;
+    in-out property <string> notice-text: "";
+    in-out property <bool> notice-is-error: false;
+
+    // Edit Task Modal
+    in-out property <bool> edit-open: false;
+    in-out property <string> edit-emoji: "";
+    in-out property <string> edit-text: "";
+    in-out property <int> edit-status-index: 0;
+    in-out property <string> edit-date-buf: "";
+
+    // Emoji & Date Popups
+    in-out property <[[string]]> emoji-rows: [];
+    in-out property <bool> emoji-picker-open: false;
+    in-out property <bool> emoji-picker-for-edit: false;
+    in-out property <bool> date-picker-open: false;
+
+    // Import Confirm Modal
+    in-out property <bool> import-modal-open: false;
+    in-out property <string> import-summary: "";
+
+    // PDF KPI Export Modal
+    in-out property <bool> pdf-modal-open: false;
+    in-out property <string> pdf-name: "";
+    in-out property <string> pdf-role: "";
+    in-out property <string> pdf-dept: "";
+    in-out property <int> pdf-period-index: 1;
+    in-out property <int> pdf-scope-index: 0;
+
+    // Callbacks
+    callback toggle-theme();
+    callback toggle-pin();
+    callback add-task();
+    callback toggle-task(int);
+    callback delete-task(int);
+    callback update-drag-slot(int, float);
+    callback commit-drag(int, int);
+    callback open-edit(int);
+    callback save-edit();
+    callback cancel-edit();
+    callback select-date-tab(string);
+    callback select-filter(int);
+    callback clear-completed();
+    callback select-emoji(string);
+    callback step-new-date(int);
+    callback apply-new-date-buf(string);
+    callback set-new-date-preset(int);
+    callback step-edit-date(int);
+    callback apply-edit-date-buf(string);
+    callback set-edit-date-preset(int);
+    callback export-json();
+    callback import-json();
+    callback confirm-import-merge();
+    callback confirm-import-replace();
+    callback cancel-import();
+    callback open-pdf-modal();
+    callback submit-pdf-export();
+    callback cancel-pdf-modal();
+    callback dismiss-notice();
+    callback tick-notice();
+    callback show-status-notice(string, bool);
+
+    public function apply-color-scheme(dark: bool) {
+        Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    Timer {
+        interval: 250ms;
+        running: root.notice-visible;
+        triggered => { root.tick-notice(); }
+    }
+
+    HorizontalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        padding: (root.is-wide ? 16px : 12px) * root.scale;
+        spacing: 16px * root.scale;
+
+        // ───────────────────── Left / Main Task Workspace ─────────────────────
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px * root.scale;
+
+            // Enterprise Header Bar (Vector Icons Only)
+            HorizontalLayout {
+                spacing: 8px * root.scale;
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 8px * root.scale;
+                    Image {
+                        source: @image-url("../assets/logo.png");
+                        width: 20px * root.scale;
+                        height: 20px * root.scale;
+                        image-fit: ImageFit.contain;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.heading-date;
+                        font-size: (root.is-wide ? 18px : 15.5px) * root.scale;
+                        font-weight: 700;
+                        color: root.text-color;
+                        vertical-alignment: center;
+                        overflow: TextOverflow.elide;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 4px * root.scale;
+
+                    // Theme toggle (Sun / Moon vector)
+                    Rectangle {
+                        width: 28px * root.scale;
+                        height: 28px * root.scale;
+                        border-radius: 7px;
+                        background: th-ta.has-hover ? root.card-hover : root.card-color;
+                        border-width: 1px;
+                        border-color: root.border-color;
+                        VerticalLayout {
+                            alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                VectorIcon {
+                                    commands: root.dark-mode ? root.ic-sun : root.ic-moon;
+                                    stroke-color: root.text-color;
+                                    icon-size: 14px * root.scale;
+                                }
+                            }
+                        }
+                        th-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.toggle-theme(); }
+                        }
+                    }
+
+                    // Pin on top (Vector Pin)
+                    Rectangle {
+                        width: 28px * root.scale;
+                        height: 28px * root.scale;
+                        border-radius: 7px;
+                        background: root.pinned ? root.accent-color.transparentize(0.80) : (pin-ta.has-hover ? root.card-hover : root.card-color);
+                        border-width: 1px;
+                        border-color: root.pinned ? root.accent-color : root.border-color;
+                        VerticalLayout {
+                            alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                VectorIcon {
+                                    commands: root.ic-pin;
+                                    stroke-color: root.pinned ? root.accent-color : root.dim-color;
+                                    icon-size: 14px * root.scale;
+                                }
+                            }
+                        }
+                        pin-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.toggle-pin(); }
+                        }
+                    }
+
+                    // KPI PDF Report (Compact mode button)
+                    if !root.is-wide : Rectangle {
+                        width: 54px * root.scale;
+                        height: 28px * root.scale;
+                        border-radius: 7px;
+                        background: root.total-count == 0
+                            ? root.accent-color.transparentize(0.6)
+                            : (pdf-ta.has-hover ? root.accent-color.darker(0.08) : root.accent-color);
+
+                        HorizontalLayout {
+                            padding-left: 7px * root.scale;
+                            padding-right: 7px * root.scale;
+                            spacing: 4px * root.scale;
+                            alignment: center;
+                            VerticalLayout {
+                                alignment: center;
+                                VectorIcon {
+                                    commands: root.ic-chart;
+                                    stroke-color: root.accent-text;
+                                    icon-size: 12px * root.scale;
+                                    stroke-w: 2.1px;
+                                }
+                            }
+                            Text {
+                                text: "PDF";
+                                font-size: 10.5px * root.scale;
+                                font-weight: 700;
+                                color: root.accent-text;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        pdf-ta := TouchArea {
+                            mouse-cursor: root.total-count > 0 ? MouseCursor.pointer : MouseCursor.not-allowed;
+                            clicked => {
+                                if (root.total-count > 0) { root.open-pdf-modal(); }
+                            }
+                        }
+                    }
+
+                    // Export JSON (Vector Upload)
+                    if !root.is-wide : Rectangle {
+                        width: 28px * root.scale;
+                        height: 28px * root.scale;
+                        border-radius: 7px;
+                        background: exj-ta.has-hover ? root.card-hover : root.card-color;
+                        border-width: 1px;
+                        border-color: root.border-color;
+                        VerticalLayout {
+                            alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                VectorIcon {
+                                    commands: root.ic-export;
+                                    stroke-color: root.total-count > 0 ? root.text-color : root.dim-color;
+                                    icon-size: 13.5px * root.scale;
+                                }
+                            }
+                        }
+                        exj-ta := TouchArea {
+                            mouse-cursor: root.total-count > 0 ? MouseCursor.pointer : MouseCursor.not-allowed;
+                            clicked => {
+                                if (root.total-count > 0) { root.export-json(); }
+                            }
+                        }
+                    }
+
+                    // Import JSON (Vector Download)
+                    if !root.is-wide : Rectangle {
+                        width: 28px * root.scale;
+                        height: 28px * root.scale;
+                        border-radius: 7px;
+                        background: imj-ta.has-hover ? root.card-hover : root.card-color;
+                        border-width: 1px;
+                        border-color: root.border-color;
+                        VerticalLayout {
+                            alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                VectorIcon {
+                                    commands: root.ic-import;
+                                    stroke-color: root.text-color;
+                                    icon-size: 13.5px * root.scale;
+                                }
+                            }
+                        }
+                        imj-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.import-json(); }
+                        }
+                    }
+                }
+            }
+
+            // Progress Bar + Done Count
+            HorizontalLayout {
+                spacing: 10px * root.scale;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 6px * root.scale;
+                    border-radius: 3px;
+                    background: root.border-color;
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        height: parent.height;
+                        width: parent.width * Math.clamp(root.progress-ratio, 0.0, 1.0);
+                        border-radius: 3px;
+                        background: root.accent-color;
+                    }
+                }
+                Text {
+                    text: root.done-summary;
+                    font-size: 11.5px * root.scale;
+                    font-weight: 600;
+                    color: root.dim-color;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Dynamic Date Tabs (Only dates with tasks)
+            if root.date-tabs.length > 0 : ScrollView {
+                height: 30px * root.scale;
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 6px * root.scale;
+                    for tab in root.date-tabs : Rectangle {
+                        height: 25px * root.scale;
+                        border-radius: 8px;
+                        background: tab.selected ? root.accent-color : (tab-ta.has-hover ? root.card-hover : root.card-color);
+                        border-width: tab.selected ? 0px : 1px;
+                        border-color: root.border-color;
+
+                        HorizontalLayout {
+                            padding-left: 10px * root.scale;
+                            padding-right: 10px * root.scale;
+                            Text {
+                                text: tab.label;
+                                font-size: 11.5px * root.scale;
+                                font-weight: tab.selected ? 700 : 500;
+                                color: tab.selected ? root.accent-text : (tab.is-future ? root.dim-color : root.text-color);
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        tab-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.select-date-tab(tab.key); }
+                        }
+                    }
+                }
+            }
+
+            // Status Notification Banner
+            if root.notice-visible : Rectangle {
+                border-radius: 8px;
+                background: root.notice-is-error ? root.danger-color.transparentize(0.84) : root.success-color.transparentize(0.84);
+                border-width: 1px;
+                border-color: root.notice-is-error ? root.danger-color : root.success-color;
+
+                HorizontalLayout {
+                    padding: 8px * root.scale;
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.notice-text;
+                        font-size: 12px * root.scale;
+                        color: root.text-color;
+                        wrap: TextWrap.word-wrap;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        width: 20px * root.scale;
+                        height: 20px * root.scale;
+                        VerticalLayout {
+                            alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                VectorIcon {
+                                    commands: root.ic-close;
+                                    stroke-color: root.dim-color;
+                                    icon-size: 13px * root.scale;
+                                }
+                            }
+                        }
+                        TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.dismiss-notice(); }
+                        }
+                    }
+                }
+            }
+
+            // Task List ScrollView with Drag-and-Drop Reordering
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    width: parent.visible-width;
+                    alignment: start;
+                    spacing: 7px * root.scale;
+                    padding-right: 4px;
+
+                    if root.tasks.length == 0 : Rectangle {
+                        width: parent.width;
+                        height: 140px * root.scale;
+                        Text {
+                            text: root.total-count == 0 ? "No tasks recorded yet.\nAdd a task below to get started." : "No tasks match the current filter.";
+                            font-size: 13px * root.scale;
+                            color: root.dim-color;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    for task[idx] in root.tasks : VerticalLayout {
+                        width: parent.width - 4px;
+                        spacing: 4px * root.scale;
+
+                        // Drop Indicator Line ABOVE item `idx`
+                        if root.dragging-index >= 0
+                            && root.drop-slot == idx
+                            && root.drop-slot != root.dragging-index
+                            && root.drop-slot != root.dragging-index + 1 : Rectangle {
+                            width: parent.width;
+                            height: 2.5px;
+                            border-radius: 1.5px;
+                            background: root.accent-color;
+                            Rectangle {
+                                x: 0px;
+                                y: -2px;
+                                width: 6.5px;
+                                height: 6.5px;
+                                border-radius: 3.5px;
+                                background: root.accent-color;
+                            }
+                            Rectangle {
+                                x: parent.width - 6.5px;
+                                y: -2px;
+                                width: 6.5px;
+                                height: 6.5px;
+                                border-radius: 3.5px;
+                                background: root.accent-color;
+                            }
+                        }
+
+                        // Task Card
+                        Rectangle {
+                            width: parent.width;
+                            height: ((task.has-status || task.has-date) ? 60px : 40px) * root.scale + (root.is-wide ? 14px * root.scale : 0px);
+                            border-radius: 9px;
+                            background: root.dragging-index == idx
+                                ? root.accent-color.transparentize(0.86)
+                                : (row-ta.has-hover || handle-ta.has-hover ? root.card-hover : task.card-tint);
+                            border-width: root.dragging-index == idx ? 1.5px : 1px;
+                            border-color: root.dragging-index == idx ? root.accent-color : task.border-tint;
+                            clip: true;
+
+                            // Left status accent stripe
+                            if task.has-status : Rectangle {
+                                x: 0px;
+                                y: 0px;
+                                width: 4px;
+                                height: parent.height;
+                                background: task.locked || task.done ? task.status-color.transparentize(0.5) : task.status-color;
+                            }
+
+                            row-ta := TouchArea {
+                                mouse-cursor: MouseCursor.default;
+                                double-clicked => { root.open-edit(task.id); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: root.can-reorder ? 6px * root.scale : (task.has-status ? 5px * root.scale : 4px * root.scale);
+                                padding-right: 9px * root.scale;
+                                padding-top: 8px * root.scale;
+                                padding-bottom: 8px * root.scale;
+                                spacing: 7px * root.scale;
+
+                                // 6-Dot Drag Handle (⋮⋮) — kept in unconditional scope so `handle-ta.has-hover` is accessible
+                                Rectangle {
+                                    width: root.can-reorder ? 16px * root.scale : 0px;
+                                    height: parent.height - 16px * root.scale;
+                                    border-radius: 4px;
+                                    visible: root.can-reorder;
+                                    clip: true;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 2.5px * root.scale;
+                                        for r in [0, 1, 2] : HorizontalLayout {
+                                            alignment: center;
+                                            spacing: 2.5px * root.scale;
+                                            Rectangle {
+                                                width: 2.6px * root.scale;
+                                                height: 2.6px * root.scale;
+                                                border-radius: 1.5px;
+                                                background: (root.dragging-index == idx || handle-ta.has-hover)
+                                                    ? root.accent-color
+                                                    : root.dim-color.transparentize(row-ta.has-hover ? 0.15 : 0.62);
+                                            }
+                                            Rectangle {
+                                                width: 2.6px * root.scale;
+                                                height: 2.6px * root.scale;
+                                                border-radius: 1.5px;
+                                                background: (root.dragging-index == idx || handle-ta.has-hover)
+                                                    ? root.accent-color
+                                                    : root.dim-color.transparentize(row-ta.has-hover ? 0.15 : 0.62);
+                                            }
+                                        }
+                                    }
+
+                                    handle-ta := TouchArea {
+                                        enabled: root.can-reorder;
+                                        mouse-cursor: root.dragging-index == idx ? MouseCursor.grabbing : MouseCursor.grab;
+                                        pointer-event(event) => {
+                                            if (root.can-reorder && event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                                                root.dragging-index = idx;
+                                                root.drop-slot = idx;
+                                                root.drag-dy = 0px;
+                                            } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                                                if (root.dragging-index == idx) {
+                                                    root.commit-drag(idx, root.drop-slot);
+                                                    root.dragging-index = -1;
+                                                    root.drop-slot = -1;
+                                                    root.drag-dy = 0px;
+                                                }
+                                            }
+                                        }
+                                        moved => {
+                                            if (root.dragging-index == idx) {
+                                                root.drag-dy = self.mouse-y - self.pressed-y;
+                                                root.update-drag-slot(idx, root.drag-dy / 1px);
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Vertically centered round checkbox (Vector Check / Vector Lock)
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 20px * root.scale;
+                                        height: 20px * root.scale;
+                                        border-radius: 10px * root.scale;
+                                        background: task.done ? root.accent-color : transparent;
+                                        border-width: task.done ? 0px : 1.6px;
+                                        border-color: task.locked ? root.dim-color.transparentize(0.45) : (chk-ta.has-hover ? root.accent-color : root.dim-color);
+
+                                        if task.done : VerticalLayout {
+                                            alignment: center;
+                                            HorizontalLayout {
+                                                alignment: center;
+                                                VectorIcon {
+                                                    commands: root.ic-check;
+                                                    stroke-color: root.accent-text;
+                                                    icon-size: 12px * root.scale;
+                                                    stroke-w: 2.3px;
+                                                }
+                                            }
+                                        }
+                                        if task.locked && !task.done : VerticalLayout {
+                                            alignment: center;
+                                            HorizontalLayout {
+                                                alignment: center;
+                                                VectorIcon {
+                                                    commands: root.ic-lock;
+                                                    stroke-color: root.dim-color;
+                                                    icon-size: 11px * root.scale;
+                                                    stroke-w: 1.9px;
+                                                }
+                                            }
+                                        }
+
+                                        chk-ta := TouchArea {
+                                            mouse-cursor: task.locked ? MouseCursor.not-allowed : MouseCursor.pointer;
+                                            clicked => {
+                                                if (!task.locked) { root.toggle-task(task.id); }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // User's Optional Task Emoji Tag
+                                if task.emoji != "" : VerticalLayout {
+                                    alignment: center;
+                                    Text {
+                                        text: task.emoji;
+                                        font-size: 15px * root.scale;
+                                        opacity: (task.done || task.locked) ? 0.55 : 1.0;
+                                    }
+                                }
+
+                                // Task Title + Status & Vector-Icon Date Chips
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 4px * root.scale;
+
+                                    Text {
+                                        text: task.text;
+                                        font-size: 14px * root.scale;
+                                        font-weight: task.done ? 400 : 500;
+                                        color: (task.done || task.locked) ? root.dim-color : root.text-color;
+                                        overflow: TextOverflow.elide;
+                                    }
+
+                                    if task.has-status || task.has-date : HorizontalLayout {
+                                        alignment: start;
+                                        spacing: 6px * root.scale;
+
+                                        if task.has-status : Rectangle {
+                                            height: 18px * root.scale;
+                                            border-radius: 5px;
+                                            background: task.status-color.transparentize(0.85);
+                                            HorizontalLayout {
+                                                padding-left: 7px;
+                                                padding-right: 7px;
+                                                Text {
+                                                    text: task.status-label;
+                                                    font-size: 10.5px * root.scale;
+                                                    font-weight: 600;
+                                                    color: task.status-color;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+
+                                        if task.has-date : Rectangle {
+                                            height: 18px * root.scale;
+                                            border-radius: 5px;
+                                            background: task.date-color.transparentize(0.86);
+                                            HorizontalLayout {
+                                                padding-left: 6px;
+                                                padding-right: 7px;
+                                                spacing: 4px;
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    VectorIcon {
+                                                        commands: root.ic-calendar;
+                                                        stroke-color: task.date-color;
+                                                        icon-size: 10.5px * root.scale;
+                                                        stroke-w: 1.9px;
+                                                    }
+                                                }
+                                                Text {
+                                                    text: task.date-label;
+                                                    font-size: 10.5px * root.scale;
+                                                    font-weight: 500;
+                                                    color: task.date-color;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if root.is-wide && task.meta-text != "" : Text {
+                                        text: task.meta-text;
+                                        font-size: 10.5px * root.scale;
+                                        color: root.dim-color;
+                                        overflow: TextOverflow.elide;
+                                    }
+                                }
+
+                                // Hover Action Controls (Edit & Delete Vector Icons)
+                                if (row-ta.has-hover || handle-ta.has-hover) && root.dragging-index < 0 : HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 3px;
+
+                                    Rectangle {
+                                        width: 24px * root.scale;
+                                        height: 24px * root.scale;
+                                        border-radius: 6px;
+                                        background: ed-ta.has-hover ? root.border-color : transparent;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            HorizontalLayout {
+                                                alignment: center;
+                                                VectorIcon {
+                                                    commands: root.ic-edit;
+                                                    stroke-color: root.text-color;
+                                                    icon-size: 12.5px * root.scale;
+                                                }
+                                            }
+                                        }
+                                        ed-ta := TouchArea {
+                                            mouse-cursor: MouseCursor.pointer;
+                                            clicked => { root.open-edit(task.id); }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        width: 24px * root.scale;
+                                        height: 24px * root.scale;
+                                        border-radius: 6px;
+                                        background: dl-ta.has-hover ? root.danger-color : transparent;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            HorizontalLayout {
+                                                alignment: center;
+                                                VectorIcon {
+                                                    commands: root.ic-close;
+                                                    stroke-color: dl-ta.has-hover ? #ffffff : root.dim-color;
+                                                    icon-size: 13px * root.scale;
+                                                }
+                                            }
+                                        }
+                                        dl-ta := TouchArea {
+                                            mouse-cursor: MouseCursor.pointer;
+                                            clicked => { root.delete-task(task.id); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Drop Indicator Line BELOW the last item when dragging to the bottom
+                        if idx == root.tasks.length - 1
+                            && root.dragging-index >= 0
+                            && root.drop-slot == root.tasks.length
+                            && root.dragging-index != root.tasks.length - 1 : Rectangle {
+                            width: parent.width;
+                            height: 2.5px;
+                            border-radius: 1.5px;
+                            background: root.accent-color;
+                            Rectangle {
+                                x: 0px;
+                                y: -2px;
+                                width: 6.5px;
+                                height: 6.5px;
+                                border-radius: 3.5px;
+                                background: root.accent-color;
+                            }
+                            Rectangle {
+                                x: parent.width - 6.5px;
+                                y: -2px;
+                                width: 6.5px;
+                                height: 6.5px;
+                                border-radius: 3.5px;
+                                background: root.accent-color;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Clear Completed + Compact Filter Row
+            HorizontalLayout {
+                alignment: space-between;
+                Rectangle {
+                    height: 22px * root.scale;
+                    Text {
+                        text: "Clear completed (" + root.done-count + ")";
+                        font-size: 11.5px * root.scale;
+                        color: root.done-count > 0 && clr-ta.has-hover ? root.text-color : root.dim-color;
+                        vertical-alignment: center;
+                    }
+                    clr-ta := TouchArea {
+                        mouse-cursor: root.done-count > 0 ? MouseCursor.pointer : MouseCursor.default;
+                        clicked => {
+                            if (root.done-count > 0) { root.clear-completed(); }
+                        }
+                    }
+                }
+
+                if !root.is-wide : HorizontalLayout {
+                    spacing: 4px;
+                    for lbl[fidx] in ["All", "Active", "Done"] : Rectangle {
+                        height: 22px * root.scale;
+                        border-radius: 6px;
+                        background: root.filter-index == fidx ? root.accent-color.transparentize(0.80) : transparent;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            Text {
+                                text: lbl;
+                                font-size: 11.5px * root.scale;
+                                font-weight: root.filter-index == fidx ? 700 : 400;
+                                color: root.filter-index == fidx ? root.accent-color : root.dim-color;
+                                vertical-alignment: center;
+                            }
+                        }
+                        TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.select-filter(fidx); }
+                        }
+                    }
+                }
+            }
+
+            // New Task Controls: Task Emoji Tag · Status · Date (Vector Icons)
+            HorizontalLayout {
+                spacing: 6px * root.scale;
+
+                // Task Emoji Tag Picker Trigger
+                Rectangle {
+                    width: 36px * root.scale;
+                    height: 30px * root.scale;
+                    border-radius: 7px;
+                    background: em-btn-ta.has-hover ? root.card-hover : root.card-color;
+                    border-width: 1px;
+                    border-color: root.border-color;
+
+                    if root.new-emoji == "" : VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            VectorIcon {
+                                commands: root.ic-smile;
+                                stroke-color: root.dim-color;
+                                icon-size: 15px * root.scale;
+                            }
+                        }
+                    }
+                    if root.new-emoji != "" : Text {
+                        text: root.new-emoji;
+                        font-size: 15px * root.scale;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    em-btn-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            root.emoji-picker-for-edit = false;
+                            root.emoji-picker-open = !root.emoji-picker-open;
+                            root.date-picker-open = false;
+                        }
+                    }
+                }
+
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: ["Normal", "Low", "In progress", "Medium", "High", "Urgent", "On hold"];
+                    current-index <=> root.new-status-index;
+                }
+
+                // Vector Calendar Date Button
+                EnterpriseButton {
+                    label: root.new-date-label;
+                    icon-commands: root.ic-calendar;
+                    primary: false;
+                    scale: root.scale;
+                    accent-color: root.accent-color;
+                    accent-text: root.accent-text;
+                    card-color: root.card-color;
+                    card-hover: root.card-hover;
+                    outline-color: root.border-color;
+                    text-color: root.text-color;
+                    dim-color: root.dim-color;
+                    clicked => {
+                        root.date-picker-open = !root.date-picker-open;
+                        root.emoji-picker-open = false;
+                    }
+                }
+            }
+
+            // New Task Input + Brand Gold Add Button
+            HorizontalLayout {
+                spacing: 6px * root.scale;
+                LineEdit {
+                    horizontal-stretch: 1;
+                    text <=> root.new-text;
+                    placeholder-text: "Add a task…";
+                    font-size: 13.5px * root.scale;
+                    accepted => { root.add-task(); }
+                }
+                Rectangle {
+                    width: 38px * root.scale;
+                    height: 32px * root.scale;
+                    border-radius: 7px;
+                    background: add-ta.has-hover ? root.accent-color.darker(0.08) : root.accent-color;
+                    VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            VectorIcon {
+                                commands: root.ic-plus;
+                                stroke-color: root.accent-text;
+                                icon-size: 16px * root.scale;
+                                stroke-w: 2.3px;
+                            }
+                        }
+                    }
+                    add-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.add-task(); }
+                    }
+                }
+            }
+        }
+
+        // ───────────────────── Right Enterprise Analytics & Overview Sidebar (Full Screen / Wide) ─────────────────────
+        if root.is-wide : Rectangle {
+            width: 315px * root.scale;
+            border-radius: 12px;
+            background: root.surface-color;
+            border-width: 1px;
+            border-color: root.border-color;
+
+            ScrollView {
+                VerticalLayout {
+                    padding: 16px * root.scale;
+                    spacing: 12px * root.scale;
+                    alignment: start;
+
+                    // Section Title
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: "Workspace Overview";
+                            font-size: 15px * root.scale;
+                            font-weight: 700;
+                            color: root.text-color;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.version-text;
+                            font-size: 11px * root.scale;
+                            color: root.dim-color;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    // Hero Completion & On-Time KPI Card
+                    Rectangle {
+                        border-radius: 10px;
+                        background: root.bg-color;
+                        border-width: 1px;
+                        border-color: root.border-color;
+
+                        VerticalLayout {
+                            padding: 12px * root.scale;
+                            spacing: 8px * root.scale;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                VerticalLayout {
+                                    spacing: 2px;
+                                    Text {
+                                        text: "COMPLETION RATE";
+                                        font-size: 10px * root.scale;
+                                        font-weight: 700;
+                                        color: root.dim-color;
+                                    }
+                                    Text {
+                                        text: Math.round(root.progress-ratio * 100.0) + "%";
+                                        font-size: 30px * root.scale;
+                                        font-weight: 700;
+                                        color: root.accent-color;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: end;
+                                    spacing: 2px;
+                                    Text {
+                                        text: "ON-TIME DELIVERY";
+                                        font-size: 10px * root.scale;
+                                        font-weight: 700;
+                                        color: root.dim-color;
+                                        horizontal-alignment: right;
+                                    }
+                                    Text {
+                                        text: root.on-time-rate-text;
+                                        font-size: 20px * root.scale;
+                                        font-weight: 700;
+                                        color: root.success-color;
+                                        horizontal-alignment: right;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 6px * root.scale;
+                                border-radius: 3px;
+                                background: root.border-color;
+                                Rectangle {
+                                    x: 0px;
+                                    y: 0px;
+                                    height: parent.height;
+                                    width: parent.width * Math.clamp(root.progress-ratio, 0.0, 1.0);
+                                    border-radius: 3px;
+                                    background: root.accent-color;
+                                }
+                            }
+                        }
+                    }
+
+                    // 2x2 KPI Stat Tiles
+                    VerticalLayout {
+                        spacing: 8px * root.scale;
+                        HorizontalLayout {
+                            spacing: 8px * root.scale;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: 9px;
+                                background: root.bg-color;
+                                border-width: 1px;
+                                border-color: root.border-color;
+                                VerticalLayout {
+                                    padding: 10px * root.scale;
+                                    spacing: 2px;
+                                    Text { text: "TOTAL TASKS"; font-size: 9.5px * root.scale; font-weight: 700; color: root.dim-color; }
+                                    Text { text: root.total-count; font-size: 19px * root.scale; font-weight: 700; color: root.text-color; }
+                                }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: 9px;
+                                background: root.bg-color;
+                                border-width: 1px;
+                                border-color: root.border-color;
+                                VerticalLayout {
+                                    padding: 10px * root.scale;
+                                    spacing: 2px;
+                                    Text { text: "ACTIVE / OPEN"; font-size: 9.5px * root.scale; font-weight: 700; color: root.dim-color; }
+                                    Text { text: root.active-count; font-size: 19px * root.scale; font-weight: 700; color: root.info-color; }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px * root.scale;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: 9px;
+                                background: root.bg-color;
+                                border-width: 1px;
+                                border-color: root.border-color;
+                                VerticalLayout {
+                                    padding: 10px * root.scale;
+                                    spacing: 2px;
+                                    Text { text: "COMPLETED"; font-size: 9.5px * root.scale; font-weight: 700; color: root.dim-color; }
+                                    Text { text: root.done-count; font-size: 19px * root.scale; font-weight: 700; color: root.success-color; }
+                                }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: 9px;
+                                background: root.bg-color;
+                                border-width: 1px;
+                                border-color: root.border-color;
+                                VerticalLayout {
+                                    padding: 10px * root.scale;
+                                    spacing: 2px;
+                                    Text { text: "DONE TODAY"; font-size: 9.5px * root.scale; font-weight: 700; color: root.dim-color; }
+                                    Text { text: root.completed-today-count; font-size: 19px * root.scale; font-weight: 700; color: root.accent-color; }
+                                }
+                            }
+                        }
+                    }
+
+                    // Active Workload Breakdown Card
+                    Rectangle {
+                        border-radius: 10px;
+                        background: root.bg-color;
+                        border-width: 1px;
+                        border-color: root.border-color;
+
+                        VerticalLayout {
+                            padding: 11px * root.scale;
+                            spacing: 7px * root.scale;
+
+                            Text {
+                                text: "ACTIVE WORKLOAD BREAKDOWN";
+                                font-size: 10px * root.scale;
+                                font-weight: 700;
+                                color: root.dim-color;
+                            }
+
+                            for row in [
+                                { label: "Urgent / High Priority", val: root.urgent-high-count, dot: root.warn-color },
+                                { label: "In Progress", val: root.in-progress-count, dot: root.info-color },
+                                { label: "Normal / Medium / Low", val: root.normal-low-count, dot: root.success-color },
+                                { label: "On Hold", val: root.on-hold-count, dot: root.hold-color },
+                                { label: "Overdue", val: root.overdue-count, dot: root.danger-color },
+                            ] : HorizontalLayout {
+                                alignment: space-between;
+                                HorizontalLayout {
+                                    spacing: 7px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 8px;
+                                            height: 8px;
+                                            border-radius: 4px;
+                                            background: row.dot;
+                                        }
+                                    }
+                                    Text {
+                                        text: row.label;
+                                        font-size: 12px * root.scale;
+                                        color: root.text-color;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                Text {
+                                    text: row.val;
+                                    font-size: 12px * root.scale;
+                                    font-weight: 700;
+                                    color: root.text-color;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    // View Filter Segmented Control
+                    VerticalLayout {
+                        spacing: 5px * root.scale;
+                        Text {
+                            text: "VIEW FILTER";
+                            font-size: 10px * root.scale;
+                            font-weight: 700;
+                            color: root.dim-color;
+                        }
+                        Rectangle {
+                            height: 30px * root.scale;
+                            border-radius: 8px;
+                            background: root.bg-color;
+                            border-width: 1px;
+                            border-color: root.border-color;
+
+                            HorizontalLayout {
+                                padding: 3px;
+                                spacing: 3px;
+                                for lbl[fidx] in ["All", "Active", "Done"] : Rectangle {
+                                    horizontal-stretch: 1;
+                                    border-radius: 6px;
+                                    background: root.filter-index == fidx ? root.accent-color : transparent;
+                                    Text {
+                                        text: lbl;
+                                        font-size: 11.5px * root.scale;
+                                        font-weight: root.filter-index == fidx ? 700 : 500;
+                                        color: root.filter-index == fidx ? root.accent-text : root.dim-color;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    TouchArea {
+                                        mouse-cursor: MouseCursor.pointer;
+                                        clicked => { root.select-filter(fidx); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Reports & Data Transfer (Vector Icons)
+                    VerticalLayout {
+                        spacing: 6px * root.scale;
+                        Text {
+                            text: "REPORTS & DATA";
+                            font-size: 10px * root.scale;
+                            font-weight: 700;
+                            color: root.dim-color;
+                        }
+
+                        EnterpriseButton {
+                            label: "Export KPI Report (PDF)";
+                            icon-commands: root.ic-chart;
+                            primary: true;
+                            enabled: root.total-count > 0;
+                            scale: root.scale;
+                            accent-color: root.accent-color;
+                            accent-text: root.accent-text;
+                            card-color: root.card-color;
+                            card-hover: root.card-hover;
+                            outline-color: root.border-color;
+                            text-color: root.text-color;
+                            dim-color: root.dim-color;
+                            clicked => { root.open-pdf-modal(); }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px * root.scale;
+                            EnterpriseButton {
+                                horizontal-stretch: 1;
+                                label: "Export JSON";
+                                icon-commands: root.ic-export;
+                                primary: false;
+                                enabled: root.total-count > 0;
+                                scale: root.scale;
+                                accent-color: root.accent-color;
+                                accent-text: root.accent-text;
+                                card-color: root.card-color;
+                                card-hover: root.card-hover;
+                                outline-color: root.border-color;
+                                text-color: root.text-color;
+                                dim-color: root.dim-color;
+                                clicked => { root.export-json(); }
+                            }
+                            EnterpriseButton {
+                                horizontal-stretch: 1;
+                                label: "Import JSON";
+                                icon-commands: root.ic-import;
+                                primary: false;
+                                enabled: true;
+                                scale: root.scale;
+                                accent-color: root.accent-color;
+                                accent-text: root.accent-text;
+                                card-color: root.card-color;
+                                card-hover: root.card-hover;
+                                outline-color: root.border-color;
+                                text-color: root.text-color;
+                                dim-color: root.dim-color;
+                                clicked => { root.import-json(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ───────────────────── Date Picker Popup ─────────────────────
+    if root.date-picker-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: #00000088;
+        TouchArea { clicked => { root.date-picker-open = false; } }
+
+        Rectangle {
+            width: Math.min(root.width - 28px, 290px * root.scale);
+            height: 185px * root.scale;
+            border-radius: 12px;
+            background: root.card-color;
+            border-width: 1px;
+            border-color: root.accent-color;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 14px * root.scale;
+                spacing: 8px * root.scale;
+                Text {
+                    text: "Schedule Date (YYYY-MM-DD)";
+                    font-size: 13px * root.scale;
+                    font-weight: 700;
+                    color: root.text-color;
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    EnterpriseButton {
+                        label: ""; icon-commands: root.ic-left; scale: root.scale;
+                        accent-color: root.accent-color; accent-text: root.accent-text;
+                        card-color: root.bg-color; card-hover: root.card-hover;
+                        outline-color: root.border-color; text-color: root.text-color; dim-color: root.dim-color;
+                        clicked => { root.step-new-date(-1); }
+                    }
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        text <=> root.new-date-buf;
+                        placeholder-text: "YYYY-MM-DD";
+                        edited(val) => { root.apply-new-date-buf(val); }
+                    }
+                    EnterpriseButton {
+                        label: ""; icon-commands: root.ic-right; scale: root.scale;
+                        accent-color: root.accent-color; accent-text: root.accent-text;
+                        card-color: root.bg-color; card-hover: root.card-hover;
+                        outline-color: root.border-color; text-color: root.text-color; dim-color: root.dim-color;
+                        clicked => { root.step-new-date(1); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    EnterpriseButton {
+                        horizontal-stretch: 1; label: "Today"; scale: root.scale;
+                        accent-color: root.accent-color; accent-text: root.accent-text;
+                        card-color: root.bg-color; card-hover: root.card-hover;
+                        outline-color: root.border-color; text-color: root.text-color; dim-color: root.dim-color;
+                        clicked => { root.set-new-date-preset(0); root.date-picker-open = false; }
+                    }
+                    EnterpriseButton {
+                        horizontal-stretch: 1; label: "Tomorrow"; scale: root.scale;
+                        accent-color: root.accent-color; accent-text: root.accent-text;
+                        card-color: root.bg-color; card-hover: root.card-hover;
+                        outline-color: root.border-color; text-color: root.text-color; dim-color: root.dim-color;
+                        clicked => { root.set-new-date-preset(1); root.date-picker-open = false; }
+                    }
+                    EnterpriseButton {
+                        horizontal-stretch: 1; label: "+7 Days"; scale: root.scale;
+                        accent-color: root.accent-color; accent-text: root.accent-text;
+                        card-color: root.bg-color; card-hover: root.card-hover;
+                        outline-color: root.border-color; text-color: root.text-color; dim-color: root.dim-color;
+                        clicked => { root.set-new-date-preset(2); root.date-picker-open = false; }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: space-between;
+                    spacing: 6px;
+                    EnterpriseButton {
+                        label: "No date"; scale: root.scale;
+                        accent-color: root.accent-color; accent-text: root.accent-text;
+                        card-color: root.bg-color; card-hover: root.card-hover;
+                        outline-color: root.border-color; text-color: root.dim-color; dim-color: root.dim-color;
+                        clicked => { root.set-new-date-preset(3); root.date-picker-open = false; }
+                    }
+                    EnterpriseButton {
+                        label: "Apply"; primary: true; scale: root.scale;
+                        accent-color: root.accent-color; accent-text: root.accent-text;
+                        card-color: root.bg-color; card-hover: root.card-hover;
+                        outline-color: root.border-color; text-color: root.text-color; dim-color: root.dim-color;
+                        clicked => { root.date-picker-open = false; }
+                    }
+                }
+            }
+        }
+    }
+
+    // ───────────────────── Task Emoji Tag Picker Popup ─────────────────────
+    if root.emoji-picker-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: #00000088;
+        TouchArea { clicked => { root.emoji-picker-open = false; } }
+
+        Rectangle {
+            width: Math.min(root.width - 24px, 296px * root.scale);
+            height: 255px * root.scale;
+            border-radius: 12px;
+            background: root.card-color;
+            border-width: 1px;
+            border-color: root.accent-color;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 12px * root.scale;
+                spacing: 5px;
+                Text {
+                    text: "Select Task Tag";
+                    font-size: 13px * root.scale;
+                    font-weight: 700;
+                    color: root.text-color;
+                }
+                for row in root.emoji-rows : HorizontalLayout {
+                    spacing: 2px;
+                    for em in row : Rectangle {
+                        horizontal-stretch: 1;
+                        height: 26px * root.scale;
+                        border-radius: 6px;
+                        background: em-ta.has-hover ? root.card-hover : transparent;
+                        Text {
+                            text: em;
+                            font-size: 15px * root.scale;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        em-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => {
+                                root.select-emoji(em);
+                                root.emoji-picker-open = false;
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: space-between;
+                    EnterpriseButton {
+                        label: "Clear Tag"; scale: root.scale;
+                        accent-color: root.accent-color; accent-text: root.accent-text;
+                        card-color: root.bg-color; card-hover: root.card-hover;
+                        outline-color: root.border-color; text-color: root.dim-color; dim-color: root.dim-color;
+                        clicked => {
+                            root.select-emoji("");
+                            root.emoji-picker-open = false;
+                        }
+                    }
+                    EnterpriseButton {
+                        label: "Close"; scale: root.scale;
+                        accent-color: root.accent-color; accent-text: root.accent-text;
+                        card-color: root.bg-color; card-hover: root.card-hover;
+                        outline-color: root.border-color; text-color: root.text-color; dim-color: root.dim-color;
+                        clicked => { root.emoji-picker-open = false; }
+                    }
+                }
+            }
+        }
+    }
+
+    // ───────────────────── Edit Task Modal ─────────────────────
+    if root.edit-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: #00000099;
+        TouchArea { clicked => { root.cancel-edit(); } }
+
+        Rectangle {
+            width: Math.min(root.width - 24px, 350px * root.scale);
+            height: 260px * root.scale;
+            border-radius: 12px;
+            background: root.card-color;
+            border-width: 1.2px;
+            border-color: root.accent-color;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 14px * root.scale;
+                spacing: 8px * root.scale;
+
+                Text {
+                    text: "Edit Task";
+                    font-size: 14.5px * root.scale;
+                    font-weight: 700;
+                    color: root.text-color;
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    Rectangle {
+                        width: 36px * root.scale;
+                        height: 30px * root.scale;
+                        border-radius: 7px;
+                        background: eem-ta.has-hover ? root.card-hover : root.bg-color;
+                        border-width: 1px;
+                        border-color: root.border-color;
+
+                        if root.edit-emoji == "" : VerticalLayout {
+                            alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                VectorIcon {
+                                    commands: root.ic-smile;
+                                    stroke-color: root.dim-color;
+                                    icon-size: 15px * root.scale;
+                                }
+                            }
+                        }
+                        if root.edit-emoji != "" : Text {
+                            text: root.edit-emoji;
+                            font-size: 15px * root.scale;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        eem-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => {
+                                root.emoji-picker-for-edit = true;
+                                root.emoji-picker-open = true;
+                            }
+                        }
+                    }
+
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        text <=> root.edit-text;
+                        accepted => { root.save-edit(); }
+                    }
+                }
+
+                ComboBox {
+                    model: ["Normal", "Low", "In progress", "Medium", "High", "Urgent", "On hold"];
+                    current-index <=> root.edit-status-index;
+                }
+
+                HorizontalLayout {
+                    spacing: 4px;
+                    EnterpriseButton {
+                        label: ""; icon-commands: root.ic-left; scale: root.scale;
+                        accent-color: root.accent-color; accent-text: root.accent-text;
+                        card-color: root.bg-color; card-hover: root.card-hover;
+                        outline-color: root.border-color; text-color: root.text-color; dim-color: root.dim-color;
+                        clicked => { root.step-edit-date(-1); }
+                    }
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        text <=> root.edit-date-buf;
+                        placeholder-text: "YYYY-MM-DD";
+                        edited(val) => { root.apply-edit-date-buf(val); }
+                    }
+                    EnterpriseButton {
+                        label: ""; icon-commands: root.ic-right; scale: root.scale;
+                        accent-color: root.accent-color; accent-text: root.accent-text;
+                        card-color: root.bg-color; card-hover: root.card-hover;
+                        outline-color: root.border-color; text-color: root.text-color; dim-color: root.dim-color;
+                        clicked => { root.step-edit-date(1); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 4px;
+                    EnterpriseButton {
+                        horizontal-stretch: 1; label: "Today"; scale: root.scale;
+                        accent-color: root.accent-color; accent-text: root.accent-text;
+                        card-color: root.bg-color; card-hover: root.card-hover;
+                        outline-color: root.border-color; text-color: root.text-color; dim-color: root.dim-color;
+                        clicked => { root.set-edit-date-preset(0); }
+                    }
+                    EnterpriseButton {
+                        horizontal-stretch: 1; label: "Tomorrow"; scale: root.scale;
+                        accent-color: root.accent-color; accent-text: root.accent-text;
+                        card-color: root.bg-color; card-hover: root.card-hover;
+                        outline-color: root.border-color; text-color: root.text-color; dim-color: root.dim-color;
+                        clicked => { root.set-edit-date-preset(1); }
+                    }
+                    EnterpriseButton {
+                        horizontal-stretch: 1; label: "No date"; scale: root.scale;
+                        accent-color: root.accent-color; accent-text: root.accent-text;
+                        card-color: root.bg-color; card-hover: root.card-hover;
+                        outline-color: root.border-color; text-color: root.text-color; dim-color: root.dim-color;
+                        clicked => { root.set-edit-date-preset(3); }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 6px;
+                    EnterpriseButton {
+                        label: "Cancel"; scale: root.scale;
+                        accent-color: root.accent-color; accent-text: root.accent-text;
+                        card-color: root.bg-color; card-hover: root.card-hover;
+                        outline-color: root.border-color; text-color: root.dim-color; dim-color: root.dim-color;
+                        clicked => { root.cancel-edit(); }
+                    }
+                    EnterpriseButton {
+                        label: "Save Changes"; primary: true; scale: root.scale;
+                        accent-color: root.accent-color; accent-text: root.accent-text;
+                        card-color: root.bg-color; card-hover: root.card-hover;
+                        outline-color: root.border-color; text-color: root.text-color; dim-color: root.dim-color;
+                        clicked => { root.save-edit(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // ───────────────────── Smart Merge Import Confirmation Modal ─────────────────────
+    if root.import-modal-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: #00000099;
+        TouchArea { clicked => { root.cancel-import(); } }
+
+        Rectangle {
+            width: Math.min(root.width - 24px, 340px * root.scale);
+            height: 225px * root.scale;
+            border-radius: 12px;
+            background: root.card-color;
+            border-width: 1.2px;
+            border-color: root.accent-color;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 14px * root.scale;
+                spacing: 8px * root.scale;
+
+                Text {
+                    text: "Import Tasks";
+                    font-size: 15px * root.scale;
+                    font-weight: 700;
+                    color: root.text-color;
+                }
+
+                Text {
+                    text: root.import-summary;
+                    font-size: 12px * root.scale;
+                    color: root.dim-color;
+                    wrap: TextWrap.word-wrap;
+                }
+
+                EnterpriseButton {
+                    label: "Smart Merge (Deduplicate & Sync)"; primary: true; scale: root.scale;
+                    accent-color: root.accent-color; accent-text: root.accent-text;
+                    card-color: root.bg-color; card-hover: root.card-hover;
+                    outline-color: root.border-color; text-color: root.text-color; dim-color: root.dim-color;
+                    clicked => { root.confirm-import-merge(); }
+                }
+
+                EnterpriseButton {
+                    label: "Replace All Existing Tasks"; scale: root.scale;
+                    accent-color: root.accent-color; accent-text: root.accent-text;
+                    card-color: root.bg-color; card-hover: root.card-hover;
+                    outline-color: root.danger-color; text-color: root.danger-color; dim-color: root.dim-color;
+                    clicked => { root.confirm-import-replace(); }
+                }
+
+                EnterpriseButton {
+                    label: "Cancel"; scale: root.scale;
+                    accent-color: root.accent-color; accent-text: root.accent-text;
+                    card-color: root.bg-color; card-hover: root.card-hover;
+                    outline-color: root.border-color; text-color: root.dim-color; dim-color: root.dim-color;
+                    clicked => { root.cancel-import(); }
+                }
+            }
+        }
+    }
+
+    // ───────────────────── PDF KPI Report Setup Modal ─────────────────────
+    if root.pdf-modal-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: #00000099;
+        TouchArea { clicked => { root.cancel-pdf-modal(); } }
+
+        Rectangle {
+            width: Math.min(root.width - 24px, 365px * root.scale);
+            height: 318px * root.scale;
+            border-radius: 12px;
+            background: root.card-color;
+            border-width: 1.2px;
+            border-color: root.accent-color;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 14px * root.scale;
+                spacing: 8px * root.scale;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        VectorIcon {
+                            commands: root.ic-chart;
+                            stroke-color: root.accent-color;
+                            icon-size: 16px * root.scale;
+                            stroke-w: 2.0px;
+                        }
+                    }
+                    Text {
+                        text: "Export KPI Performance Report (PDF)";
+                        font-size: 14.5px * root.scale;
+                        font-weight: 700;
+                        color: root.text-color;
+                        vertical-alignment: center;
+                    }
+                }
+
+                LineEdit {
+                    text <=> root.pdf-name;
+                    placeholder-text: "Prepared by (Full Name) *";
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        text <=> root.pdf-role;
+                        placeholder-text: "Role / Position";
+                    }
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        text <=> root.pdf-dept;
+                        placeholder-text: "Department";
+                    }
+                }
+
+                ComboBox {
+                    model: ["Today", "This Week", "This Month", "All Tasks"];
+                    current-index <=> root.pdf-period-index;
+                }
+
+                ComboBox {
+                    model: ["All Tasks", "Completed Only", "Pending Only"];
+                    current-index <=> root.pdf-scope-index;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 6px;
+                    EnterpriseButton {
+                        label: "Cancel"; scale: root.scale;
+                        accent-color: root.accent-color; accent-text: root.accent-text;
+                        card-color: root.bg-color; card-hover: root.card-hover;
+                        outline-color: root.border-color; text-color: root.dim-color; dim-color: root.dim-color;
+                        clicked => { root.cancel-pdf-modal(); }
+                    }
+                    EnterpriseButton {
+                        label: "Generate & Save PDF…";
+                        icon-commands: root.ic-chart;
+                        primary: true;
+                        enabled: root.pdf-name != "";
+                        scale: root.scale;
+                        accent-color: root.accent-color;
+                        accent-text: root.accent-text;
+                        card-color: root.bg-color;
+                        card-hover: root.card-hover;
+                        outline-color: root.border-color;
+                        text-color: root.text-color;
+                        dim-color: root.dim-color;
+                        clicked => { root.submit-pdf-export(); }
+                    }
+                }
+            }
+        }
+    }
+}

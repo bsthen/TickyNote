@@ -5,62 +5,17 @@ mod models;
 mod report;
 mod ui;
 
-use eframe::egui;
-
-fn main() -> eframe::Result {
-    let state = models::AppState::load();
-
-    let mut viewport = egui::ViewportBuilder::default()
-        .with_title(concat!("TickyNote v", env!("CARGO_PKG_VERSION")))
-        .with_has_shadow(false)
-        .with_inner_size(ui::MINIMAL_SIZE)
-        .with_min_inner_size([280.0, 360.0])
-        .with_decorations(false)
-        .with_transparent(true)
-        .with_resizable(true);
-    if state.pinned {
-        viewport = viewport.with_always_on_top();
-    }
-    if let Some(rgba) = models::logo_rgba(128) {
-        viewport = viewport.with_icon(egui::IconData { rgba, width: 128, height: 128 });
-    }
-
-    let options = eframe::NativeOptions {
-        viewport,
-        renderer: eframe::Renderer::Glow,
-        ..Default::default()
-    };
-
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     install_panic_log();
 
-    let result = eframe::run_native(
-        "TickyNote",
-        options,
-        Box::new(move |cc| {
-            install_fonts(&cc.egui_ctx);
-            let hwnd = native_window_handle(cc);
-            Ok(Box::new(ui::StickyApp::new(state, &cc.egui_ctx, hwnd)))
-        }),
-    );
+    // Force CPU-only software rendering (0% GPU / never wakes discrete NVIDIA GPUs).
+    slint::BackendSelector::new()
+        .renderer_name("software".into())
+        .select()?;
 
-    if let Err(err) = &result {
-        log_error(&format!("startup failed: {err}"));
-    }
-    result
-}
-
-#[cfg(windows)]
-fn native_window_handle(cc: &eframe::CreationContext<'_>) -> isize {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    match cc.window_handle().map(|h| h.as_raw()) {
-        Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
-        _ => 0,
-    }
-}
-
-#[cfg(not(windows))]
-fn native_window_handle(_cc: &eframe::CreationContext<'_>) -> isize {
-    0
+    let state = models::AppState::load();
+    ui::run(state)?;
+    Ok(())
 }
 
 fn log_path() -> std::path::PathBuf {
@@ -84,51 +39,4 @@ fn install_panic_log() {
     std::panic::set_hook(Box::new(|info| {
         log_error(&format!("panic: {info}"));
     }));
-}
-
-fn install_fonts(ctx: &egui::Context) {
-    let mut fonts = egui::FontDefinitions::default();
-
-    let candidates: &[&str] = &[
-        // Windows
-        r"C:\Windows\Fonts\seguiemj.ttf",
-        r"C:\Windows\Fonts\seguisym.ttf",
-        // macOS
-        "/System/Library/Fonts/Apple Symbols.ttf",
-        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-        // Linux
-        "/usr/share/fonts/truetype/noto/NotoEmoji-Regular.ttf",
-        "/usr/share/fonts/noto/NotoEmoji-Regular.ttf",
-        "/usr/share/fonts/google-noto/NotoEmoji-Regular.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans.ttf",
-        "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/symbola/Symbola.ttf",
-    ];
-
-    for (i, path) in candidates.iter().enumerate() {
-        let Ok(meta) = std::fs::metadata(path) else {
-            continue;
-        };
-        if meta.len() > 32 * 1024 * 1024 {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(path) else {
-            continue;
-        };
-        let name = format!("system_fallback_{i}");
-        fonts
-            .font_data
-            .insert(name.clone(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
-        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-            fonts
-                .families
-                .entry(family)
-                .or_default()
-                .push(name.clone());
-        }
-    }
-
-    ctx.set_fonts(fonts);
 }
