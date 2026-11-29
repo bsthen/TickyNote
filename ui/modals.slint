@@ -1,0 +1,427 @@
+import { LineEdit, ComboBox } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { VectorIcon, EnterpriseButton } from "widgets.slint";
+
+export component DatePickerModal inherits Rectangle {
+    in-out property <string> date-buf;
+
+    callback step-date(int);
+    callback apply-date-buf(string);
+    callback set-preset(int);
+    callback close();
+
+    background: #00000088;
+    TouchArea { clicked => { root.close(); } }
+
+    Rectangle {
+        width: Math.min(root.width - 28px, 290px * Theme.scale);
+        height: 185px * Theme.scale;
+        border-radius: 12px;
+        background: Theme.card-color;
+        border-width: 1px;
+        border-color: Theme.accent-color;
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 14px * Theme.scale;
+            spacing: 8px * Theme.scale;
+            Text {
+                text: "Schedule Date (YYYY-MM-DD)";
+                font-size: 13px * Theme.scale;
+                font-weight: 700;
+                color: Theme.text-color;
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                EnterpriseButton {
+                    label: ""; icon-commands: Theme.ic-left; surface-bg: Theme.bg-color;
+                    clicked => { root.step-date(-1); }
+                }
+                LineEdit {
+                    horizontal-stretch: 1;
+                    text <=> root.date-buf;
+                    placeholder-text: "YYYY-MM-DD";
+                    edited(val) => { root.apply-date-buf(val); }
+                }
+                EnterpriseButton {
+                    label: ""; icon-commands: Theme.ic-right; surface-bg: Theme.bg-color;
+                    clicked => { root.step-date(1); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                EnterpriseButton {
+                    horizontal-stretch: 1; label: "Today"; surface-bg: Theme.bg-color;
+                    clicked => { root.set-preset(0); root.close(); }
+                }
+                EnterpriseButton {
+                    horizontal-stretch: 1; label: "Tomorrow"; surface-bg: Theme.bg-color;
+                    clicked => { root.set-preset(1); root.close(); }
+                }
+                EnterpriseButton {
+                    horizontal-stretch: 1; label: "+7 Days"; surface-bg: Theme.bg-color;
+                    clicked => { root.set-preset(2); root.close(); }
+                }
+            }
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 6px;
+                EnterpriseButton {
+                    label: "No date"; muted: true; surface-bg: Theme.bg-color;
+                    clicked => { root.set-preset(3); root.close(); }
+                }
+                EnterpriseButton {
+                    label: "Apply"; primary: true;
+                    clicked => { root.close(); }
+                }
+            }
+        }
+    }
+}
+
+export component EmojiPickerModal inherits Rectangle {
+    in property <[[string]]> emoji-rows;
+
+    callback select-emoji(string);
+    callback close();
+
+    background: #00000088;
+    TouchArea { clicked => { root.close(); } }
+
+    Rectangle {
+        width: Math.min(root.width - 24px, 296px * Theme.scale);
+        height: 255px * Theme.scale;
+        border-radius: 12px;
+        background: Theme.card-color;
+        border-width: 1px;
+        border-color: Theme.accent-color;
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 12px * Theme.scale;
+            spacing: 5px;
+            Text {
+                text: "Select Task Tag";
+                font-size: 13px * Theme.scale;
+                font-weight: 700;
+                color: Theme.text-color;
+            }
+            for row in root.emoji-rows : HorizontalLayout {
+                spacing: 2px;
+                for em in row : Rectangle {
+                    horizontal-stretch: 1;
+                    height: 26px * Theme.scale;
+                    border-radius: 6px;
+                    background: em-ta.has-hover ? Theme.card-hover : transparent;
+                    Text {
+                        text: em;
+                        font-size: 15px * Theme.scale;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    em-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            root.select-emoji(em);
+                            root.close();
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: space-between;
+                EnterpriseButton {
+                    label: "Clear Tag"; muted: true; surface-bg: Theme.bg-color;
+                    clicked => {
+                        root.select-emoji("");
+                        root.close();
+                    }
+                }
+                EnterpriseButton {
+                    label: "Close"; surface-bg: Theme.bg-color;
+                    clicked => { root.close(); }
+                }
+            }
+        }
+    }
+}
+
+export component EditTaskModal inherits Rectangle {
+    in-out property <string> edit-emoji;
+    in-out property <string> edit-text;
+    in-out property <int> edit-status-index;
+    in-out property <string> edit-date-buf;
+
+    callback open-emoji-picker();
+    callback step-date(int);
+    callback apply-date-buf(string);
+    callback set-preset(int);
+    callback save();
+    callback cancel();
+
+    background: #00000099;
+    TouchArea { clicked => { root.cancel(); } }
+
+    Rectangle {
+        width: Math.min(root.width - 24px, 350px * Theme.scale);
+        height: 260px * Theme.scale;
+        border-radius: 12px;
+        background: Theme.card-color;
+        border-width: 1.2px;
+        border-color: Theme.accent-color;
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 14px * Theme.scale;
+            spacing: 8px * Theme.scale;
+
+            Text {
+                text: "Edit Task";
+                font-size: 14.5px * Theme.scale;
+                font-weight: 700;
+                color: Theme.text-color;
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                Rectangle {
+                    width: 36px * Theme.scale;
+                    height: 30px * Theme.scale;
+                    border-radius: 7px;
+                    background: eem-ta.has-hover ? Theme.card-hover : Theme.bg-color;
+                    border-width: 1px;
+                    border-color: Theme.border-color;
+
+                    if root.edit-emoji == "" : VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            VectorIcon {
+                                commands: Theme.ic-smile;
+                                stroke-color: Theme.dim-color;
+                                icon-size: 15px * Theme.scale;
+                            }
+                        }
+                    }
+                    if root.edit-emoji != "" : Text {
+                        text: root.edit-emoji;
+                        font-size: 15px * Theme.scale;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    eem-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.open-emoji-picker(); }
+                    }
+                }
+
+                LineEdit {
+                    horizontal-stretch: 1;
+                    text <=> root.edit-text;
+                    accepted => { root.save(); }
+                }
+            }
+
+            ComboBox {
+                model: ["Normal", "Low", "In progress", "Medium", "High", "Urgent", "On hold"];
+                current-index <=> root.edit-status-index;
+            }
+
+            HorizontalLayout {
+                spacing: 4px;
+                EnterpriseButton {
+                    label: ""; icon-commands: Theme.ic-left; surface-bg: Theme.bg-color;
+                    clicked => { root.step-date(-1); }
+                }
+                LineEdit {
+                    horizontal-stretch: 1;
+                    text <=> root.edit-date-buf;
+                    placeholder-text: "YYYY-MM-DD";
+                    edited(val) => { root.apply-date-buf(val); }
+                }
+                EnterpriseButton {
+                    label: ""; icon-commands: Theme.ic-right; surface-bg: Theme.bg-color;
+                    clicked => { root.step-date(1); }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 4px;
+                EnterpriseButton {
+                    horizontal-stretch: 1; label: "Today"; surface-bg: Theme.bg-color;
+                    clicked => { root.set-preset(0); }
+                }
+                EnterpriseButton {
+                    horizontal-stretch: 1; label: "Tomorrow"; surface-bg: Theme.bg-color;
+                    clicked => { root.set-preset(1); }
+                }
+                EnterpriseButton {
+                    horizontal-stretch: 1; label: "No date"; surface-bg: Theme.bg-color;
+                    clicked => { root.set-preset(3); }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 6px;
+                EnterpriseButton {
+                    label: "Cancel"; muted: true; surface-bg: Theme.bg-color;
+                    clicked => { root.cancel(); }
+                }
+                EnterpriseButton {
+                    label: "Save Changes"; primary: true;
+                    clicked => { root.save(); }
+                }
+            }
+        }
+    }
+}
+
+export component ImportConfirmModal inherits Rectangle {
+    in property <string> summary;
+
+    callback confirm-merge();
+    callback confirm-replace();
+    callback cancel();
+
+    background: #00000099;
+    TouchArea { clicked => { root.cancel(); } }
+
+    Rectangle {
+        width: Math.min(root.width - 24px, 340px * Theme.scale);
+        height: 225px * Theme.scale;
+        border-radius: 12px;
+        background: Theme.card-color;
+        border-width: 1.2px;
+        border-color: Theme.accent-color;
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 14px * Theme.scale;
+            spacing: 8px * Theme.scale;
+
+            Text {
+                text: "Import Tasks";
+                font-size: 15px * Theme.scale;
+                font-weight: 700;
+                color: Theme.text-color;
+            }
+
+            Text {
+                text: root.summary;
+                font-size: 12px * Theme.scale;
+                color: Theme.dim-color;
+                wrap: TextWrap.word-wrap;
+            }
+
+            EnterpriseButton {
+                label: "Smart Merge (Deduplicate & Sync)"; primary: true;
+                clicked => { root.confirm-merge(); }
+            }
+
+            EnterpriseButton {
+                label: "Replace All Existing Tasks"; danger: true; surface-bg: Theme.bg-color;
+                clicked => { root.confirm-replace(); }
+            }
+
+            EnterpriseButton {
+                label: "Cancel"; muted: true; surface-bg: Theme.bg-color;
+                clicked => { root.cancel(); }
+            }
+        }
+    }
+}
+
+export component PdfExportModal inherits Rectangle {
+    in-out property <string> pdf-name;
+    in-out property <string> pdf-role;
+    in-out property <string> pdf-dept;
+    in-out property <int> pdf-period-index;
+    in-out property <int> pdf-scope-index;
+
+    callback submit();
+    callback cancel();
+
+    background: #00000099;
+    TouchArea { clicked => { root.cancel(); } }
+
+    Rectangle {
+        width: Math.min(root.width - 24px, 365px * Theme.scale);
+        height: 318px * Theme.scale;
+        border-radius: 12px;
+        background: Theme.card-color;
+        border-width: 1.2px;
+        border-color: Theme.accent-color;
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 14px * Theme.scale;
+            spacing: 8px * Theme.scale;
+
+            HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    VectorIcon {
+                        commands: Theme.ic-chart;
+                        stroke-color: Theme.accent-color;
+                        icon-size: 16px * Theme.scale;
+                        stroke-w: 2.0px;
+                    }
+                }
+                Text {
+                    text: "Export KPI Performance Report (PDF)";
+                    font-size: 14.5px * Theme.scale;
+                    font-weight: 700;
+                    color: Theme.text-color;
+                    vertical-alignment: center;
+                }
+            }
+
+            LineEdit {
+                text <=> root.pdf-name;
+                placeholder-text: "Prepared by (Full Name) *";
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                LineEdit {
+                    horizontal-stretch: 1;
+                    text <=> root.pdf-role;
+                    placeholder-text: "Role / Position";
+                }
+                LineEdit {
+                    horizontal-stretch: 1;
+                    text <=> root.pdf-dept;
+                    placeholder-text: "Department";
+                }
+            }
+
+            ComboBox {
+                model: ["Today", "This Week", "This Month", "All Tasks"];
+                current-index <=> root.pdf-period-index;
+            }
+
+            ComboBox {
+                model: ["All Tasks", "Completed Only", "Pending Only"];
+                current-index <=> root.pdf-scope-index;
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 6px;
+                EnterpriseButton {
+                    label: "Cancel"; muted: true; surface-bg: Theme.bg-color;
+                    clicked => { root.cancel(); }
+                }
+                EnterpriseButton {
+                    label: "Generate & Save PDF…";
+                    icon-commands: Theme.ic-chart;
+                    primary: true;
+                    enabled: root.pdf-name != "";
+                    clicked => { root.submit(); }
+                }
+            }
+        }
+    }
+}

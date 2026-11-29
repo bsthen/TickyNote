@@ -1,0 +1,374 @@
+import { Theme, TaskItem } from "theme.slint";
+import { VectorIcon } from "widgets.slint";
+
+export component TaskRowItem inherits VerticalLayout {
+    in property <TaskItem> task;
+    in property <int> idx;
+    in property <int> total-tasks;
+    in property <bool> can-reorder;
+
+    in-out property <int> dragging-index: -1;
+    in-out property <int> drop-slot: -1;
+    in-out property <length> drag-dy: 0px;
+
+    callback toggle-task(int);
+    callback delete-task(int);
+    callback open-edit(int);
+    callback update-drag-slot(int, float);
+    callback commit-drag(int, int);
+
+    spacing: 4px * Theme.scale;
+
+    // Drop Indicator Line ABOVE item `idx`
+    if root.dragging-index >= 0
+        && root.drop-slot == root.idx
+        && root.drop-slot != root.dragging-index
+        && root.drop-slot != root.dragging-index + 1 : Rectangle {
+        width: parent.width;
+        height: 2.5px;
+        border-radius: 1.5px;
+        background: Theme.accent-color;
+        Rectangle {
+            x: 0px;
+            y: -2px;
+            width: 6.5px;
+            height: 6.5px;
+            border-radius: 3.5px;
+            background: Theme.accent-color;
+        }
+        Rectangle {
+            x: parent.width - 6.5px;
+            y: -2px;
+            width: 6.5px;
+            height: 6.5px;
+            border-radius: 3.5px;
+            background: Theme.accent-color;
+        }
+    }
+
+    // Task Card
+    task-card := Rectangle {
+        property <bool> card-hovered: row-ta.has-hover || handle-ta.has-hover || chk-ta.has-hover || ed-ta.has-hover || dl-ta.has-hover;
+        property <bool> show-actions: self.card-hovered && root.dragging-index < 0;
+
+        width: parent.width;
+        height: ((root.task.has-status || root.task.has-date) ? 60px : 40px) * Theme.scale + (Theme.is-wide ? 14px * Theme.scale : 0px);
+        border-radius: 9px;
+        background: root.dragging-index == root.idx
+            ? Theme.accent-color.transparentize(0.86)
+            : (self.card-hovered ? Theme.card-hover : root.task.card-tint);
+        border-width: root.dragging-index == root.idx ? 1.5px : 1px;
+        border-color: root.dragging-index == root.idx ? Theme.accent-color : root.task.border-tint;
+        clip: true;
+
+        // Left status accent stripe
+        if root.task.has-status : Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 4px;
+            height: parent.height;
+            background: root.task.locked || root.task.done ? root.task.status-color.transparentize(0.5) : root.task.status-color;
+        }
+
+        row-ta := TouchArea {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            mouse-cursor: MouseCursor.default;
+            double-clicked => { root.open-edit(root.task.id); }
+        }
+
+        HorizontalLayout {
+            padding-left: root.can-reorder ? 6px * Theme.scale : (root.task.has-status ? 12px * Theme.scale : 11px * Theme.scale);
+            padding-right: 9px * Theme.scale;
+            padding-top: 8px * Theme.scale;
+            padding-bottom: 8px * Theme.scale;
+            spacing: 7px * Theme.scale;
+
+            // 6-Dot Drag Handle (⋮⋮)
+            Rectangle {
+                width: root.can-reorder ? 16px * Theme.scale : 0px;
+                height: parent.height - 16px * Theme.scale;
+                border-radius: 4px;
+                visible: root.can-reorder;
+                clip: true;
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2.5px * Theme.scale;
+                    for r in [0, 1, 2] : HorizontalLayout {
+                        alignment: center;
+                        spacing: 2.5px * Theme.scale;
+                        Rectangle {
+                            width: 2.6px * Theme.scale;
+                            height: 2.6px * Theme.scale;
+                            border-radius: 1.5px;
+                            background: (root.dragging-index == root.idx || handle-ta.has-hover)
+                                ? Theme.accent-color
+                                : Theme.dim-color.transparentize(task-card.card-hovered ? 0.15 : 0.62);
+                        }
+                        Rectangle {
+                            width: 2.6px * Theme.scale;
+                            height: 2.6px * Theme.scale;
+                            border-radius: 1.5px;
+                            background: (root.dragging-index == root.idx || handle-ta.has-hover)
+                                ? Theme.accent-color
+                                : Theme.dim-color.transparentize(task-card.card-hovered ? 0.15 : 0.62);
+                        }
+                    }
+                }
+
+                handle-ta := TouchArea {
+                    enabled: root.can-reorder;
+                    mouse-cursor: root.dragging-index == root.idx ? MouseCursor.grabbing : MouseCursor.grab;
+                    pointer-event(event) => {
+                        if (root.can-reorder && event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                            root.dragging-index = root.idx;
+                            root.drop-slot = root.idx;
+                            root.drag-dy = 0px;
+                        } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                            if (root.dragging-index == root.idx) {
+                                root.commit-drag(root.idx, root.drop-slot);
+                                root.dragging-index = -1;
+                                root.drop-slot = -1;
+                                root.drag-dy = 0px;
+                            }
+                        }
+                    }
+                    moved => {
+                        if (root.dragging-index == root.idx) {
+                            root.drag-dy = self.mouse-y - self.pressed-y;
+                            root.update-drag-slot(root.idx, root.drag-dy / 1px);
+                        }
+                    }
+                }
+            }
+
+            // Vertically centered round checkbox (Vector Check / Vector Lock)
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 20px * Theme.scale;
+                    height: 20px * Theme.scale;
+                    border-radius: 10px * Theme.scale;
+                    background: root.task.done ? Theme.accent-color : transparent;
+                    border-width: root.task.done ? 0px : 1.6px;
+                    border-color: root.task.locked ? Theme.dim-color.transparentize(0.45) : (chk-ta.has-hover ? Theme.accent-color : Theme.dim-color);
+
+                    if root.task.done : VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            VectorIcon {
+                                commands: Theme.ic-check;
+                                stroke-color: Theme.accent-text;
+                                icon-size: 12px * Theme.scale;
+                                stroke-w: 2.3px;
+                            }
+                        }
+                    }
+                    if root.task.locked && !root.task.done : VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            VectorIcon {
+                                commands: Theme.ic-lock;
+                                stroke-color: Theme.dim-color;
+                                icon-size: 11px * Theme.scale;
+                                stroke-w: 1.9px;
+                            }
+                        }
+                    }
+
+                    chk-ta := TouchArea {
+                        mouse-cursor: root.task.locked ? MouseCursor.not-allowed : MouseCursor.pointer;
+                        clicked => {
+                            if (!root.task.locked) { root.toggle-task(root.task.id); }
+                        }
+                    }
+                }
+            }
+
+            // User's Optional Task Emoji Tag
+            if root.task.emoji != "" : VerticalLayout {
+                alignment: center;
+                Text {
+                    text: root.task.emoji;
+                    font-size: 15px * Theme.scale;
+                    opacity: (root.task.done || root.task.locked) ? 0.55 : 1.0;
+                }
+            }
+
+            // Task Title + Status & Vector-Icon Date Chips
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 4px * Theme.scale;
+
+                Text {
+                    text: root.task.text;
+                    font-size: 14px * Theme.scale;
+                    font-weight: root.task.done ? 400 : 500;
+                    color: (root.task.done || root.task.locked) ? Theme.dim-color : Theme.text-color;
+                    overflow: TextOverflow.elide;
+                }
+
+                if root.task.has-status || root.task.has-date : HorizontalLayout {
+                    alignment: start;
+                    spacing: 6px * Theme.scale;
+
+                    if root.task.has-status : Rectangle {
+                        height: 18px * Theme.scale;
+                        border-radius: 5px;
+                        background: root.task.status-color.transparentize(0.85);
+                        HorizontalLayout {
+                            padding-left: 7px;
+                            padding-right: 7px;
+                            Text {
+                                text: root.task.status-label;
+                                font-size: 10.5px * Theme.scale;
+                                font-weight: 600;
+                                color: root.task.status-color;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    if root.task.has-date : Rectangle {
+                        height: 18px * Theme.scale;
+                        border-radius: 5px;
+                        background: root.task.date-color.transparentize(0.86);
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 7px;
+                            spacing: 4px;
+                            VerticalLayout {
+                                alignment: center;
+                                VectorIcon {
+                                    commands: Theme.ic-calendar;
+                                    stroke-color: root.task.date-color;
+                                    icon-size: 10.5px * Theme.scale;
+                                    stroke-w: 1.9px;
+                                }
+                            }
+                            Text {
+                                text: root.task.date-label;
+                                font-size: 10.5px * Theme.scale;
+                                font-weight: 500;
+                                color: root.task.date-color;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                if Theme.is-wide && root.task.meta-text != "" : Text {
+                    text: root.task.meta-text;
+                    font-size: 10.5px * Theme.scale;
+                    color: Theme.dim-color;
+                    overflow: TextOverflow.elide;
+                }
+            }
+
+            // Action Controls (28x28px hit targets, vertically centered in each Task card)
+            Rectangle {
+                width: task-card.show-actions ? (62px * Theme.scale) : 0px;
+                visible: task-card.show-actions;
+                clip: true;
+
+                VerticalLayout {
+                    alignment: center;
+
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 6px * Theme.scale;
+
+                        // Edit Button
+                        Rectangle {
+                            width: 28px * Theme.scale;
+                            height: 28px * Theme.scale;
+                            border-radius: 7px;
+                            background: ed-ta.has-hover ? Theme.accent-color.transparentize(0.82) : Theme.card-color;
+                            border-width: 1px;
+                            border-color: ed-ta.has-hover ? Theme.accent-color : Theme.border-color;
+
+                            VerticalLayout {
+                                alignment: center;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    VectorIcon {
+                                        commands: Theme.ic-edit;
+                                        stroke-color: ed-ta.has-hover ? Theme.accent-color : Theme.text-color;
+                                        icon-size: 13.5px * Theme.scale;
+                                        stroke-w: 1.9px;
+                                    }
+                                }
+                            }
+                            ed-ta := TouchArea {
+                                enabled: task-card.show-actions;
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { root.open-edit(root.task.id); }
+                            }
+                        }
+
+                        // Delete Button
+                        Rectangle {
+                            width: 28px * Theme.scale;
+                            height: 28px * Theme.scale;
+                            border-radius: 7px;
+                            background: dl-ta.has-hover ? Theme.danger-color : Theme.card-color;
+                            border-width: 1px;
+                            border-color: dl-ta.has-hover ? Theme.danger-color : Theme.border-color;
+
+                            VerticalLayout {
+                                alignment: center;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    VectorIcon {
+                                        commands: Theme.ic-close;
+                                        stroke-color: dl-ta.has-hover ? #ffffff : Theme.dim-color;
+                                        icon-size: 14px * Theme.scale;
+                                        stroke-w: 1.9px;
+                                    }
+                                }
+                            }
+                            dl-ta := TouchArea {
+                                enabled: task-card.show-actions;
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { root.delete-task(root.task.id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Drop Indicator Line BELOW the last item when dragging to the bottom
+    if root.idx == root.total-tasks - 1
+        && root.dragging-index >= 0
+        && root.drop-slot == root.total-tasks
+        && root.dragging-index != root.total-tasks - 1 : Rectangle {
+        width: parent.width;
+        height: 2.5px;
+        border-radius: 1.5px;
+        background: Theme.accent-color;
+        Rectangle {
+            x: 0px;
+            y: -2px;
+            width: 6.5px;
+            height: 6.5px;
+            border-radius: 3.5px;
+            background: Theme.accent-color;
+        }
+        Rectangle {
+            x: parent.width - 6.5px;
+            y: -2px;
+            width: 6.5px;
+            height: 6.5px;
+            border-radius: 3.5px;
+            background: Theme.accent-color;
+        }
+    }
+}

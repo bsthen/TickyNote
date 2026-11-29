@@ -1,0 +1,315 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { EnterpriseButton } from "widgets.slint";
+
+export component WorkspaceSidebar inherits Rectangle {
+    in property <string> version-text;
+    in property <float> progress-ratio;
+    in property <string> on-time-rate-text;
+    in property <int> total-count;
+    in property <int> active-count;
+    in property <int> done-count;
+    in property <int> completed-today-count;
+    in property <int> urgent-high-count;
+    in property <int> in-progress-count;
+    in property <int> normal-low-count;
+    in property <int> on-hold-count;
+    in property <int> overdue-count;
+    in property <int> filter-index;
+
+    callback select-filter(int);
+    callback open-pdf-modal();
+    callback export-json();
+    callback import-json();
+
+    width: 315px * Theme.scale;
+    border-radius: 12px;
+    background: Theme.surface-color;
+    border-width: 1px;
+    border-color: Theme.border-color;
+
+    ScrollView {
+        VerticalLayout {
+            padding: 16px * Theme.scale;
+            spacing: 12px * Theme.scale;
+            alignment: start;
+
+            // Section Title
+            HorizontalLayout {
+                alignment: space-between;
+                Text {
+                    text: "Workspace Overview";
+                    font-size: 15px * Theme.scale;
+                    font-weight: 700;
+                    color: Theme.text-color;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.version-text;
+                    font-size: 11px * Theme.scale;
+                    color: Theme.dim-color;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Hero Completion & On-Time KPI Card
+            Rectangle {
+                border-radius: 10px;
+                background: Theme.bg-color;
+                border-width: 1px;
+                border-color: Theme.border-color;
+
+                VerticalLayout {
+                    padding: 12px * Theme.scale;
+                    spacing: 8px * Theme.scale;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text {
+                                text: "COMPLETION RATE";
+                                font-size: 10px * Theme.scale;
+                                font-weight: 700;
+                                color: Theme.dim-color;
+                            }
+                            Text {
+                                text: Math.round(root.progress-ratio * 100.0) + "%";
+                                font-size: 30px * Theme.scale;
+                                font-weight: 700;
+                                color: Theme.accent-color;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: end;
+                            spacing: 2px;
+                            Text {
+                                text: "ON-TIME DELIVERY";
+                                font-size: 10px * Theme.scale;
+                                font-weight: 700;
+                                color: Theme.dim-color;
+                                horizontal-alignment: right;
+                            }
+                            Text {
+                                text: root.on-time-rate-text;
+                                font-size: 20px * Theme.scale;
+                                font-weight: 700;
+                                color: Theme.success-color;
+                                horizontal-alignment: right;
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 6px * Theme.scale;
+                        border-radius: 3px;
+                        background: Theme.border-color;
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            height: parent.height;
+                            width: parent.width * Math.clamp(root.progress-ratio, 0.0, 1.0);
+                            border-radius: 3px;
+                            background: Theme.accent-color;
+                        }
+                    }
+                }
+            }
+
+            // 2x2 KPI Stat Tiles
+            VerticalLayout {
+                spacing: 8px * Theme.scale;
+                HorizontalLayout {
+                    spacing: 8px * Theme.scale;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 9px;
+                        background: Theme.bg-color;
+                        border-width: 1px;
+                        border-color: Theme.border-color;
+                        VerticalLayout {
+                            padding: 10px * Theme.scale;
+                            spacing: 2px;
+                            Text { text: "TOTAL TASKS"; font-size: 9.5px * Theme.scale; font-weight: 700; color: Theme.dim-color; }
+                            Text { text: root.total-count; font-size: 19px * Theme.scale; font-weight: 700; color: Theme.text-color; }
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 9px;
+                        background: Theme.bg-color;
+                        border-width: 1px;
+                        border-color: Theme.border-color;
+                        VerticalLayout {
+                            padding: 10px * Theme.scale;
+                            spacing: 2px;
+                            Text { text: "ACTIVE / OPEN"; font-size: 9.5px * Theme.scale; font-weight: 700; color: Theme.dim-color; }
+                            Text { text: root.active-count; font-size: 19px * Theme.scale; font-weight: 700; color: Theme.info-color; }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px * Theme.scale;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 9px;
+                        background: Theme.bg-color;
+                        border-width: 1px;
+                        border-color: Theme.border-color;
+                        VerticalLayout {
+                            padding: 10px * Theme.scale;
+                            spacing: 2px;
+                            Text { text: "COMPLETED"; font-size: 9.5px * Theme.scale; font-weight: 700; color: Theme.dim-color; }
+                            Text { text: root.done-count; font-size: 19px * Theme.scale; font-weight: 700; color: Theme.success-color; }
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 9px;
+                        background: Theme.bg-color;
+                        border-width: 1px;
+                        border-color: Theme.border-color;
+                        VerticalLayout {
+                            padding: 10px * Theme.scale;
+                            spacing: 2px;
+                            Text { text: "DONE TODAY"; font-size: 9.5px * Theme.scale; font-weight: 700; color: Theme.dim-color; }
+                            Text { text: root.completed-today-count; font-size: 19px * Theme.scale; font-weight: 700; color: Theme.accent-color; }
+                        }
+                    }
+                }
+            }
+
+            // Active Workload Breakdown Card
+            Rectangle {
+                border-radius: 10px;
+                background: Theme.bg-color;
+                border-width: 1px;
+                border-color: Theme.border-color;
+
+                VerticalLayout {
+                    padding: 11px * Theme.scale;
+                    spacing: 7px * Theme.scale;
+
+                    Text {
+                        text: "ACTIVE WORKLOAD BREAKDOWN";
+                        font-size: 10px * Theme.scale;
+                        font-weight: 700;
+                        color: Theme.dim-color;
+                    }
+
+                    for row in [
+                        { label: "Urgent / High Priority", val: root.urgent-high-count, dot: Theme.warn-color },
+                        { label: "In Progress", val: root.in-progress-count, dot: Theme.info-color },
+                        { label: "Normal / Medium / Low", val: root.normal-low-count, dot: Theme.success-color },
+                        { label: "On Hold", val: root.on-hold-count, dot: Theme.hold-color },
+                        { label: "Overdue", val: root.overdue-count, dot: Theme.danger-color },
+                    ] : HorizontalLayout {
+                        alignment: space-between;
+                        HorizontalLayout {
+                            spacing: 7px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 8px;
+                                    height: 8px;
+                                    border-radius: 4px;
+                                    background: row.dot;
+                                }
+                            }
+                            Text {
+                                text: row.label;
+                                font-size: 12px * Theme.scale;
+                                color: Theme.text-color;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Text {
+                            text: row.val;
+                            font-size: 12px * Theme.scale;
+                            font-weight: 700;
+                            color: Theme.text-color;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // View Filter Segmented Control
+            VerticalLayout {
+                spacing: 5px * Theme.scale;
+                Text {
+                    text: "VIEW FILTER";
+                    font-size: 10px * Theme.scale;
+                    font-weight: 700;
+                    color: Theme.dim-color;
+                }
+                Rectangle {
+                    height: 30px * Theme.scale;
+                    border-radius: 8px;
+                    background: Theme.bg-color;
+                    border-width: 1px;
+                    border-color: Theme.border-color;
+
+                    HorizontalLayout {
+                        padding: 3px;
+                        spacing: 3px;
+                        for lbl[fidx] in ["All", "Active", "Done"] : Rectangle {
+                            horizontal-stretch: 1;
+                            border-radius: 6px;
+                            background: root.filter-index == fidx ? Theme.accent-color : transparent;
+                            Text {
+                                text: lbl;
+                                font-size: 11.5px * Theme.scale;
+                                font-weight: root.filter-index == fidx ? 700 : 500;
+                                color: root.filter-index == fidx ? Theme.accent-text : Theme.dim-color;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { root.select-filter(fidx); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Reports & Data Transfer (Vector Icons)
+            VerticalLayout {
+                spacing: 6px * Theme.scale;
+                Text {
+                    text: "REPORTS & DATA";
+                    font-size: 10px * Theme.scale;
+                    font-weight: 700;
+                    color: Theme.dim-color;
+                }
+
+                EnterpriseButton {
+                    label: "Export KPI Report (PDF)";
+                    icon-commands: Theme.ic-chart;
+                    primary: true;
+                    enabled: root.total-count > 0;
+                    clicked => { root.open-pdf-modal(); }
+                }
+
+                HorizontalLayout {
+                    spacing: 6px * Theme.scale;
+                    EnterpriseButton {
+                        horizontal-stretch: 1;
+                        label: "Export JSON";
+                        icon-commands: Theme.ic-export;
+                        enabled: root.total-count > 0;
+                        clicked => { root.export-json(); }
+                    }
+                    EnterpriseButton {
+                        horizontal-stretch: 1;
+                        label: "Import JSON";
+                        icon-commands: Theme.ic-import;
+                        clicked => { root.import-json(); }
+                    }
+                }
+            }
+        }
+    }
+}
