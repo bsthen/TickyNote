@@ -1,4 +1,4 @@
-//! Slint CPU-rendered Enterprise UI controller, non-blocking PDF/JSON dialogs, drag-and-drop reordering, and responsive sizing.
+//! Slint CPU-rendered Enterprise UI controller, bilingual (Khmer/English) support, calendar picker, and non-blocking dialogs.
 
 mod state_bridge;
 
@@ -6,15 +6,17 @@ use crate::{
     models::{AppState, Status, Task, EMOJIS, VERSION},
     report::{generate_kpi_pdf, ReportConfig, ReportPeriod, ReportScope},
 };
-use chrono::{Duration, Local, NaiveDate};
+use chrono::{Datelike, Duration, Local, NaiveDate};
 use i_slint_backend_winit::WinitWindowAccessor;
 use slint::{ComponentHandle, LogicalPosition, LogicalSize, ModelRc, SharedString, VecModel};
 use state_bridge::{
-    build_date_tabs, build_task_items, compute_workspace_metrics, date_label, status_from_index,
-    status_to_index,
+    build_calendar_days, build_date_tabs, build_task_items, compute_workspace_metrics, date_label,
+    format_heading_date, shift_year_month, status_from_index, status_to_index,
 };
 use std::{
     cell::RefCell,
+    fs,
+    path::PathBuf,
     rc::Rc,
     sync::mpsc,
     time::{Duration as StdDuration, Instant},
@@ -24,12 +26,41 @@ slint::include_modules!();
 
 type ImportOutcome = Result<(Vec<Task>, String), String>;
 
+fn language_pref_path() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let base = std::env::var_os("APPDATA").map(PathBuf::from);
+    #[cfg(not(windows))]
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
+
+    base.map(|dir| dir.join("TickyNote").join("lang.txt"))
+}
+
+fn load_language_pref() -> bool {
+    language_pref_path()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case("km"))
+}
+
+fn save_language_pref(is_km: bool) {
+    if let Some(path) = language_pref_path() {
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(path, if is_km { "km" } else { "en" });
+    }
+}
+
 struct UiController {
     state: AppState,
+    is_km: bool,
     selected_date: Option<NaiveDate>,
     new_date: Option<NaiveDate>,
     edit_id: Option<u64>,
     edit_date: Option<NaiveDate>,
+    cal_year: i32,
+    cal_month: u32,
     pending_import: Option<(Vec<Task>, String)>,
     import_rx: Option<mpsc::Receiver<ImportOutcome>>,
     notice_until: Option<Instant>,
@@ -42,9 +73,62 @@ impl UiController {
         }
     }
 
+    fn sync_calendar_ui(&self, ui: &AppWindow) {
+        let target = if ui.get_date_picker_for_edit() {
+            self.edit_date
+        } else {
+            self.new_date
+        };
+        let (label, days) = build_calendar_days(self.cal_year, self.cal_month, target, self.is_km);
+        ui.set_calendar_month_label(SharedString::from(label));
+        ui.set_calendar_days(ModelRc::new(VecModel::from(days)));
+    }
+
+    fn apply_picker_target(&mut self, ui: &AppWindow, next_date: Option<NaiveDate>, sync_buf: bool) {
+        let today = Local::now().date_naive();
+        if let Some(d) = next_date {
+            self.cal_year = d.year();
+            self.cal_month = d.month();
+        }
+        if ui.get_date_picker_for_edit() {
+            self.edit_date = next_date;
+            let lbl = next_date
+                .map(|d| date_label(d, today, self.is_km))
+                .unwrap_or_else(|| {
+                    if self.is_km {
+                        "គ្មានកាលបរិច្ឆេទ".to_string()
+                    } else {
+                        "No date".to_string()
+                    }
+                });
+            ui.set_edit_date_label(SharedString::from(lbl));
+        } else {
+            self.new_date = next_date;
+            let lbl = next_date
+                .map(|d| date_label(d, today, self.is_km))
+                .unwrap_or_else(|| {
+                    if self.is_km {
+                        "គ្មានកាលបរិច្ឆេទ".to_string()
+                    } else {
+                        "No date".to_string()
+                    }
+                });
+            ui.set_new_date_label(SharedString::from(lbl));
+        }
+        if sync_buf {
+            ui.set_picker_date_buf(SharedString::from(
+                next_date
+                    .map(|d| d.format("%Y-%m-%d").to_string())
+                    .unwrap_or_default(),
+            ));
+        }
+        self.sync_calendar_ui(ui);
+    }
+
     fn refresh_ui(&mut self, ui: &AppWindow) {
         let today = Local::now().date_naive();
         ui.set_dark_mode(self.state.dark_mode);
+        ui.set_is_khmer(self.is_km);
         ui.set_pinned(self.state.pinned);
         ui.invoke_apply_color_scheme(self.state.dark_mode);
 
@@ -54,8 +138,13 @@ impl UiController {
         let ratio = if total == 0 { 0.0 } else { done as f32 / total as f32 };
         let metrics = compute_workspace_metrics(&self.state);
 
-        ui.set_heading_date(SharedString::from(Local::now().format("%A, %d %b").to_string()));
-        ui.set_done_summary(SharedString::from(format!("{done}/{total} done")));
+        ui.set_heading_date(SharedString::from(format_heading_date(self.is_km)));
+        let summary = if self.is_km {
+            format!("រួចរាល់ {done}/{total}")
+        } else {
+            format!("{done}/{total} done")
+        };
+        ui.set_done_summary(SharedString::from(summary));
         ui.set_progress_ratio(ratio);
         ui.set_total_count(total as i32);
         ui.set_active_count(active as i32);
@@ -70,11 +159,11 @@ impl UiController {
         ui.set_overdue_count(metrics.overdue);
         ui.set_version_text(SharedString::from(format!("v{VERSION}")));
 
-        let tabs = build_date_tabs(&self.state, &mut self.selected_date);
+        let tabs = build_date_tabs(&self.state, &mut self.selected_date, self.is_km);
         ui.set_date_tabs(ModelRc::new(VecModel::from(tabs)));
 
         let filter_idx = ui.get_filter_index();
-        let items = build_task_items(&self.state, filter_idx, self.selected_date);
+        let items = build_task_items(&self.state, filter_idx, self.selected_date, self.is_km);
         ui.set_tasks(ModelRc::new(VecModel::from(items)));
 
         let can_reorder = filter_idx == 0 && self.selected_date.is_none() && total > 1;
@@ -82,8 +171,14 @@ impl UiController {
 
         let nd_lbl = self
             .new_date
-            .map(|d| date_label(d, today))
-            .unwrap_or_else(|| "No date".to_string());
+            .map(|d| date_label(d, today, self.is_km))
+            .unwrap_or_else(|| {
+                if self.is_km {
+                    "គ្មានកាលបរិច្ឆេទ".to_string()
+                } else {
+                    "No date".to_string()
+                }
+            });
         ui.set_new_date_label(SharedString::from(nd_lbl));
     }
 
@@ -104,6 +199,7 @@ fn row_height_px(task: &Task, scale: f32, is_wide: bool) -> f32 {
 pub fn run(state: AppState) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     let today = Local::now().date_naive();
+    let initial_km = load_language_pref();
 
     let emoji_rows: Vec<ModelRc<SharedString>> = EMOJIS
         .chunks(8)
@@ -113,20 +209,27 @@ pub fn run(state: AppState) -> Result<(), slint::PlatformError> {
         })
         .collect();
     ui.set_emoji_rows(ModelRc::new(VecModel::from(emoji_rows)));
-    ui.set_new_date_buf(SharedString::from(today.format("%Y-%m-%d").to_string()));
+    ui.set_picker_date_buf(SharedString::from(today.format("%Y-%m-%d").to_string()));
 
     let ctrl = Rc::new(RefCell::new(UiController {
         state,
+        is_km: initial_km,
         selected_date: None,
         new_date: Some(today),
         edit_id: None,
         edit_date: None,
+        cal_year: today.year(),
+        cal_month: today.month(),
         pending_import: None,
         import_rx: None,
         notice_until: None,
     }));
 
-    ctrl.borrow_mut().refresh_ui(&ui);
+    {
+        let mut c = ctrl.borrow_mut();
+        c.refresh_ui(&ui);
+        c.sync_calendar_ui(&ui);
+    }
 
     ui.show()?;
     configure_responsive_window(&ui, &ctrl);
@@ -178,33 +281,65 @@ pub fn run(state: AppState) -> Result<(), slint::PlatformError> {
 
                 if let Some(outcome) = received {
                     let mut c = ctrl.borrow_mut();
+                    let is_km = c.is_km;
                     match outcome {
                         Ok((incoming, fname)) => {
                             if c.state.tasks.is_empty() {
                                 let cnt = c.state.replace_tasks(incoming);
                                 c.persist();
                                 c.refresh_ui(&ui);
-                                c.show_notice(
-                                    &ui,
-                                    format!("Imported {cnt} task(s) from {fname}"),
-                                    false,
-                                );
+                                let msg = if is_km {
+                                    format!("បាននាំចូលការងារចំនួន {cnt} ពី {fname}")
+                                } else {
+                                    format!("Imported {cnt} task(s) from {fname}")
+                                };
+                                c.show_notice(&ui, msg, false);
                             } else {
-                                let summary = format!(
-                                    "Found {} task(s) in \"{fname}\". Smart Merge skips duplicates and updates completed tasks; Replace overwrites all {} existing task(s).",
-                                    incoming.len(),
-                                    c.state.tasks.len()
-                                );
+                                let summary = if is_km {
+                                    format!(
+                                        "រកឃើញការងារចំនួន {} ក្នុង \"{fname}\"។ ការបញ្ចូលឆ្លាតវៃនឹងរំលងការងារស្ទួន និងធ្វើបច្ចុប្បន្នភាពការងារដែលរួចរាល់ រីឯការជំនួសនឹងលុបការងារចាស់ទាំង {}។",
+                                        incoming.len(),
+                                        c.state.tasks.len()
+                                    )
+                                } else {
+                                    format!(
+                                        "Found {} task(s) in \"{fname}\". Smart Merge skips duplicates and updates completed tasks; Replace overwrites all {} existing task(s).",
+                                        incoming.len(),
+                                        c.state.tasks.len()
+                                    )
+                                };
                                 c.pending_import = Some((incoming, fname));
                                 ui.set_import_summary(SharedString::from(summary));
                                 ui.set_import_modal_open(true);
                             }
                         }
-                        Err(err) => c.show_notice(&ui, format!("Import failed: {err}"), true),
+                        Err(err) => {
+                            let msg = if is_km {
+                                format!("នាំចូលបរាជ័យ៖ {err}")
+                            } else {
+                                format!("Import failed: {err}")
+                            };
+                            c.show_notice(&ui, msg, true);
+                        }
                     }
                 }
             },
         );
+    }
+
+    // ── Bilingual Toggle (Khmer / English) ──
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_toggle_language(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let mut c = ctrl.borrow_mut();
+                c.is_km = !c.is_km;
+                save_language_pref(c.is_km);
+                c.refresh_ui(&ui);
+                c.sync_calendar_ui(&ui);
+            }
+        });
     }
 
     // ── Theme toggle ──
@@ -344,14 +479,24 @@ pub fn run(state: AppState) -> Result<(), slint::PlatformError> {
         ui.on_open_edit(move |id| {
             if let Some(ui) = ui_weak.upgrade() {
                 let mut c = ctrl.borrow_mut();
+                let today = Local::now().date_naive();
+                let is_km = c.is_km;
                 if let Some(t) = c.state.tasks.iter().find(|t| t.id == id as u64).cloned() {
                     c.edit_id = Some(t.id);
                     c.edit_date = t.date;
                     ui.set_edit_emoji(SharedString::from(&t.emoji));
                     ui.set_edit_text(SharedString::from(&t.text));
                     ui.set_edit_status_index(status_to_index(t.status));
-                    ui.set_edit_date_buf(SharedString::from(
-                        t.date.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default(),
+                    ui.set_edit_date_label(SharedString::from(
+                        t.date
+                            .map(|d| date_label(d, today, is_km))
+                            .unwrap_or_else(|| {
+                                if is_km {
+                                    "គ្មានកាលបរិច្ឆេទ".to_string()
+                                } else {
+                                    "No date".to_string()
+                                }
+                            }),
                     ));
                     ui.set_edit_open(true);
                 }
@@ -405,9 +550,6 @@ pub fn run(state: AppState) -> Result<(), slint::PlatformError> {
                     c.selected_date = Some(d);
                     c.new_date = Some(d);
                 }
-                ui.set_new_date_buf(SharedString::from(
-                    c.new_date.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default(),
-                ));
                 c.refresh_ui(&ui);
             }
         });
@@ -435,7 +577,7 @@ pub fn run(state: AppState) -> Result<(), slint::PlatformError> {
         });
     }
 
-    // ── Emoji & Date Editors ──
+    // ── Emoji & Interactive Calendar Date Picker ──
     {
         let ui_weak = ui.as_weak();
         ui.on_select_emoji(move |em| {
@@ -451,32 +593,45 @@ pub fn run(state: AppState) -> Result<(), slint::PlatformError> {
     {
         let ctrl = Rc::clone(&ctrl);
         let ui_weak = ui.as_weak();
-        ui.on_step_new_date(move |delta| {
+        ui.on_open_date_picker(move |for_edit| {
             if let Some(ui) = ui_weak.upgrade() {
                 let mut c = ctrl.borrow_mut();
                 let today = Local::now().date_naive();
-                let next = Some(c.new_date.unwrap_or(today) + Duration::days(delta as i64));
-                c.new_date = next;
-                ui.set_new_date_buf(SharedString::from(
-                    next.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default(),
+                ui.set_date_picker_for_edit(for_edit);
+                let target = if for_edit { c.edit_date } else { c.new_date };
+                let anchor = target.unwrap_or(today);
+                c.cal_year = anchor.year();
+                c.cal_month = anchor.month();
+                ui.set_picker_date_buf(SharedString::from(
+                    target
+                        .map(|d| d.format("%Y-%m-%d").to_string())
+                        .unwrap_or_default(),
                 ));
-                c.refresh_ui(&ui);
+                c.sync_calendar_ui(&ui);
+                ui.set_date_picker_open(true);
             }
         });
     }
     {
         let ctrl = Rc::clone(&ctrl);
         let ui_weak = ui.as_weak();
-        ui.on_apply_new_date_buf(move |buf| {
+        ui.on_step_calendar_month(move |delta| {
             if let Some(ui) = ui_weak.upgrade() {
                 let mut c = ctrl.borrow_mut();
-                let trimmed = buf.trim();
-                if trimmed.is_empty() {
-                    c.new_date = None;
-                    c.refresh_ui(&ui);
-                } else if let Ok(d) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
-                    c.new_date = Some(d);
-                    c.refresh_ui(&ui);
+                let (ny, nm) = shift_year_month(c.cal_year, c.cal_month, delta);
+                c.cal_year = ny;
+                c.cal_month = nm;
+                c.sync_calendar_ui(&ui);
+            }
+        });
+    }
+    {
+        let ctrl = Rc::clone(&ctrl);
+        let ui_weak = ui.as_weak();
+        ui.on_select_calendar_day(move |date_str| {
+            if let Some(ui) = ui_weak.upgrade() {
+                if let Ok(d) = NaiveDate::parse_from_str(date_str.trim(), "%Y-%m-%d") {
+                    ctrl.borrow_mut().apply_picker_target(&ui, Some(d), true);
                 }
             }
         });
@@ -484,66 +639,49 @@ pub fn run(state: AppState) -> Result<(), slint::PlatformError> {
     {
         let ctrl = Rc::clone(&ctrl);
         let ui_weak = ui.as_weak();
-        ui.on_set_new_date_preset(move |preset| {
+        ui.on_step_picker_date(move |delta| {
             if let Some(ui) = ui_weak.upgrade() {
                 let mut c = ctrl.borrow_mut();
                 let today = Local::now().date_naive();
-                c.new_date = match preset {
-                    0 => Some(today),
-                    1 => Some(today + Duration::days(1)),
-                    2 => Some(today + Duration::days(7)),
-                    _ => None,
+                let base = if ui.get_date_picker_for_edit() {
+                    c.edit_date.unwrap_or(today)
+                } else {
+                    c.new_date.unwrap_or(today)
                 };
-                ui.set_new_date_buf(SharedString::from(
-                    c.new_date.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default(),
-                ));
-                c.refresh_ui(&ui);
+                let next = Some(base + Duration::days(delta as i64));
+                c.apply_picker_target(&ui, next, true);
             }
         });
     }
     {
         let ctrl = Rc::clone(&ctrl);
         let ui_weak = ui.as_weak();
-        ui.on_step_edit_date(move |delta| {
+        ui.on_apply_picker_date_buf(move |buf| {
             if let Some(ui) = ui_weak.upgrade() {
                 let mut c = ctrl.borrow_mut();
-                let today = Local::now().date_naive();
-                let next = Some(c.edit_date.unwrap_or(today) + Duration::days(delta as i64));
-                c.edit_date = next;
-                ui.set_edit_date_buf(SharedString::from(
-                    next.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default(),
-                ));
-            }
-        });
-    }
-    {
-        let ctrl = Rc::clone(&ctrl);
-        ui.on_apply_edit_date_buf(move |buf| {
-            let mut c = ctrl.borrow_mut();
-            let trimmed = buf.trim();
-            if trimmed.is_empty() {
-                c.edit_date = None;
-            } else if let Ok(d) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
-                c.edit_date = Some(d);
+                let trimmed = buf.trim();
+                if trimmed.is_empty() {
+                    c.apply_picker_target(&ui, None, false);
+                } else if let Ok(d) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
+                    c.apply_picker_target(&ui, Some(d), false);
+                }
             }
         });
     }
     {
         let ctrl = Rc::clone(&ctrl);
         let ui_weak = ui.as_weak();
-        ui.on_set_edit_date_preset(move |preset| {
+        ui.on_set_picker_date_preset(move |preset| {
             if let Some(ui) = ui_weak.upgrade() {
                 let mut c = ctrl.borrow_mut();
                 let today = Local::now().date_naive();
-                c.edit_date = match preset {
+                let next = match preset {
                     0 => Some(today),
                     1 => Some(today + Duration::days(1)),
                     2 => Some(today + Duration::days(7)),
                     _ => None,
                 };
-                ui.set_edit_date_buf(SharedString::from(
-                    c.edit_date.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default(),
-                ));
+                c.apply_picker_target(&ui, next, true);
             }
         });
     }
@@ -554,9 +692,9 @@ pub fn run(state: AppState) -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         ui.on_export_json(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let (state_snapshot, was_pinned) = {
+            let (state_snapshot, was_pinned, is_km) = {
                 let c = ctrl.borrow();
-                (c.state.clone(), c.state.pinned)
+                (c.state.clone(), c.state.pinned, c.is_km)
             };
             if was_pinned {
                 apply_always_on_top(&ui, false);
@@ -571,9 +709,13 @@ pub fn run(state: AppState) -> Result<(), slint::PlatformError> {
 
                 let result = picked.map(|path| {
                     let count = state_snapshot.tasks.len();
-                    state_snapshot
-                        .export_to(&path)
-                        .map(|()| format!("Exported {count} task(s) to tasks.json"))
+                    state_snapshot.export_to(&path).map(|()| {
+                        if is_km {
+                            format!("បាននាំចេញការងារចំនួន {count} ទៅកាន់ tasks.json")
+                        } else {
+                            format!("Exported {count} task(s) to tasks.json")
+                        }
+                    })
                 });
 
                 let _ = slint::invoke_from_event_loop(move || {
@@ -637,19 +779,24 @@ pub fn run(state: AppState) -> Result<(), slint::PlatformError> {
         ui.on_confirm_import_merge(move || {
             if let Some(ui) = ui_weak.upgrade() {
                 let mut c = ctrl.borrow_mut();
+                let is_km = c.is_km;
                 if let Some((tasks, _)) = c.pending_import.take() {
                     let rep = c.state.merge_tasks(tasks);
                     c.persist();
                     c.refresh_ui(&ui);
                     ui.set_import_modal_open(false);
-                    c.show_notice(
-                        &ui,
+                    let msg = if is_km {
+                        format!(
+                            "បានបញ្ចូល៖ បន្ថែម {} ធ្វើបច្ចុប្បន្នភាព {} រំលង {}",
+                            rep.added, rep.updated, rep.skipped
+                        )
+                    } else {
                         format!(
                             "Merged: {} added, {} updated, {} skipped",
                             rep.added, rep.updated, rep.skipped
-                        ),
-                        false,
-                    );
+                        )
+                    };
+                    c.show_notice(&ui, msg, false);
                 }
             }
         });
@@ -660,13 +807,19 @@ pub fn run(state: AppState) -> Result<(), slint::PlatformError> {
         ui.on_confirm_import_replace(move || {
             if let Some(ui) = ui_weak.upgrade() {
                 let mut c = ctrl.borrow_mut();
+                let is_km = c.is_km;
                 if let Some((tasks, fname)) = c.pending_import.take() {
                     let cnt = c.state.replace_tasks(tasks);
                     c.selected_date = None;
                     c.persist();
                     c.refresh_ui(&ui);
                     ui.set_import_modal_open(false);
-                    c.show_notice(&ui, format!("Replaced with {cnt} task(s) from {fname}"), false);
+                    let msg = if is_km {
+                        format!("បានជំនួសដោយការងារចំនួន {cnt} ពី {fname}")
+                    } else {
+                        format!("Replaced with {cnt} task(s) from {fname}")
+                    };
+                    c.show_notice(&ui, msg, false);
                 }
             }
         });
@@ -720,13 +873,13 @@ pub fn run(state: AppState) -> Result<(), slint::PlatformError> {
 
             ui.set_pdf_modal_open(false);
 
-            let (tasks_snapshot, was_pinned) = {
+            let (tasks_snapshot, was_pinned, is_km) = {
                 let mut c = ctrl.borrow_mut();
                 c.state.reporter_name = name.clone();
                 c.state.reporter_role = role.clone();
                 c.state.reporter_dept = dept.clone();
                 c.persist();
-                (c.state.tasks.clone(), c.state.pinned)
+                (c.state.tasks.clone(), c.state.pinned, c.is_km)
             };
 
             if was_pinned {
@@ -741,6 +894,7 @@ pub fn run(state: AppState) -> Result<(), slint::PlatformError> {
                 author_dept: dept,
                 period,
                 scope,
+                is_km,
             };
 
             let ui_thread_weak = ui_weak.clone();
@@ -758,8 +912,13 @@ pub fn run(state: AppState) -> Result<(), slint::PlatformError> {
                         .and_then(|n| n.to_str())
                         .unwrap_or("report.pdf")
                         .to_string();
-                    generate_kpi_pdf(&path, &tasks_snapshot, &cfg)
-                        .map(|pages| format!("Exported {pages}-page vector KPI PDF to {out_name}"))
+                    generate_kpi_pdf(&path, &tasks_snapshot, &cfg).map(|pages| {
+                        if is_km {
+                            format!("បាននាំចេញរបាយការណ៍ KPI ({pages} ទំព័រ) ទៅកាន់ {out_name}")
+                        } else {
+                            format!("Exported {pages}-page vector KPI PDF to {out_name}")
+                        }
+                    })
                 });
 
                 let _ = slint::invoke_from_event_loop(move || {

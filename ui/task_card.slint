@@ -1,4 +1,5 @@
-import { Theme, TaskItem } from "theme.slint";
+import { Theme, TaskItem, TooltipState } from "theme.slint";
+import { I18n } from "i18n.slint";
 import { VectorIcon } from "widgets.slint";
 
 export component TaskRowItem inherits VerticalLayout {
@@ -19,53 +20,90 @@ export component TaskRowItem inherits VerticalLayout {
 
     spacing: 4px * Theme.scale;
 
+    // Hidden single-line text probe to detect exact elision/truncation
+    Rectangle {
+        width: 0px;
+        height: 0px;
+        clip: true;
+        natural-measure := Text {
+            text: root.task.text;
+            font-size: 13.5px * Theme.scale;
+            font-weight: root.task.done ? 400 : 500;
+            visible: false;
+        }
+    }
+
     // Drop Indicator Line ABOVE item `idx`
     if root.dragging-index >= 0
         && root.drop-slot == root.idx
         && root.drop-slot != root.dragging-index
         && root.drop-slot != root.dragging-index + 1 : Rectangle {
         width: parent.width;
-        height: 2.5px;
-        border-radius: 1.5px;
-        background: Theme.accent-color;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.focus-ring;
         Rectangle {
             x: 0px;
             y: -2px;
-            width: 6.5px;
-            height: 6.5px;
-            border-radius: 3.5px;
-            background: Theme.accent-color;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.focus-ring;
         }
         Rectangle {
-            x: parent.width - 6.5px;
+            x: parent.width - 6px;
             y: -2px;
-            width: 6.5px;
-            height: 6.5px;
-            border-radius: 3.5px;
-            background: Theme.accent-color;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.focus-ring;
         }
     }
 
-    // Task Card
+    // Radix Task Card (Sharp 6px corners + 1px hairline border)
     task-card := Rectangle {
         property <bool> card-hovered: row-ta.has-hover || handle-ta.has-hover || chk-ta.has-hover || ed-ta.has-hover || dl-ta.has-hover;
         property <bool> show-actions: self.card-hovered && root.dragging-index < 0;
+        property <bool> is-truncated: natural-measure.preferred-width > title-text.width;
+        property <bool> show-tooltip: (row-ta.has-hover || chk-ta.has-hover)
+            && root.dragging-index < 0
+            && (self.is-truncated || root.task.locked);
+
+        changed show-tooltip => {
+            if (self.show-tooltip) {
+                TooltipState.owner-id = root.task.id;
+                TooltipState.title = self.is-truncated ? root.task.text : "";
+                TooltipState.subtitle = root.task.locked
+                    ? (I18n.locked-tooltip-prefix + root.task.date-label)
+                    : "";
+                TooltipState.anchor-x = task-card.absolute-position.x;
+                TooltipState.anchor-y = task-card.absolute-position.y;
+                TooltipState.anchor-w = task-card.width;
+                TooltipState.anchor-h = task-card.height;
+                TooltipState.visible = true;
+            } else if (TooltipState.owner-id == root.task.id) {
+                TooltipState.visible = false;
+                TooltipState.owner-id = -1;
+            }
+        }
 
         width: parent.width;
         height: ((root.task.has-status || root.task.has-date) ? 60px : 40px) * Theme.scale + (Theme.is-wide ? 14px * Theme.scale : 0px);
-        border-radius: 9px;
+        border-radius: Theme.radius-lg;
         background: root.dragging-index == root.idx
-            ? Theme.accent-color.transparentize(0.86)
+            ? Theme.muted-bg
             : (self.card-hovered ? Theme.card-hover : root.task.card-tint);
-        border-width: root.dragging-index == root.idx ? 1.5px : 1px;
-        border-color: root.dragging-index == root.idx ? Theme.accent-color : root.task.border-tint;
+        border-width: 1px;
+        border-color: root.dragging-index == root.idx
+            ? Theme.focus-ring
+            : (self.card-hovered ? Theme.border-strong : root.task.border-tint);
         clip: true;
 
         // Left status accent stripe
         if root.task.has-status : Rectangle {
             x: 0px;
             y: 0px;
-            width: 4px;
+            width: 3px;
             height: parent.height;
             background: root.task.locked || root.task.done ? root.task.status-color.transparentize(0.5) : root.task.status-color;
         }
@@ -84,13 +122,13 @@ export component TaskRowItem inherits VerticalLayout {
             padding-right: 9px * Theme.scale;
             padding-top: 8px * Theme.scale;
             padding-bottom: 8px * Theme.scale;
-            spacing: 7px * Theme.scale;
+            spacing: 8px * Theme.scale;
 
             // 6-Dot Drag Handle (⋮⋮)
             Rectangle {
                 width: root.can-reorder ? 16px * Theme.scale : 0px;
                 height: parent.height - 16px * Theme.scale;
-                border-radius: 4px;
+                border-radius: Theme.radius-sm;
                 visible: root.can-reorder;
                 clip: true;
 
@@ -101,19 +139,19 @@ export component TaskRowItem inherits VerticalLayout {
                         alignment: center;
                         spacing: 2.5px * Theme.scale;
                         Rectangle {
-                            width: 2.6px * Theme.scale;
-                            height: 2.6px * Theme.scale;
-                            border-radius: 1.5px;
+                            width: 2.5px * Theme.scale;
+                            height: 2.5px * Theme.scale;
+                            border-radius: 1.2px;
                             background: (root.dragging-index == root.idx || handle-ta.has-hover)
-                                ? Theme.accent-color
+                                ? Theme.text-color
                                 : Theme.dim-color.transparentize(task-card.card-hovered ? 0.15 : 0.62);
                         }
                         Rectangle {
-                            width: 2.6px * Theme.scale;
-                            height: 2.6px * Theme.scale;
-                            border-radius: 1.5px;
+                            width: 2.5px * Theme.scale;
+                            height: 2.5px * Theme.scale;
+                            border-radius: 1.2px;
                             background: (root.dragging-index == root.idx || handle-ta.has-hover)
-                                ? Theme.accent-color
+                                ? Theme.text-color
                                 : Theme.dim-color.transparentize(task-card.card-hovered ? 0.15 : 0.62);
                         }
                     }
@@ -124,6 +162,7 @@ export component TaskRowItem inherits VerticalLayout {
                     mouse-cursor: root.dragging-index == root.idx ? MouseCursor.grabbing : MouseCursor.grab;
                     pointer-event(event) => {
                         if (root.can-reorder && event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                            TooltipState.visible = false;
                             root.dragging-index = root.idx;
                             root.drop-slot = root.idx;
                             root.drag-dy = 0px;
@@ -145,16 +184,18 @@ export component TaskRowItem inherits VerticalLayout {
                 }
             }
 
-            // Vertically centered round checkbox (Vector Check / Vector Lock)
+            // Radix Rounded-Square Checkbox Primitive (4px radius)
             VerticalLayout {
                 alignment: center;
                 Rectangle {
-                    width: 20px * Theme.scale;
-                    height: 20px * Theme.scale;
-                    border-radius: 10px * Theme.scale;
+                    width: 18px * Theme.scale;
+                    height: 18px * Theme.scale;
+                    border-radius: Theme.radius-sm;
                     background: root.task.done ? Theme.accent-color : transparent;
-                    border-width: root.task.done ? 0px : 1.6px;
-                    border-color: root.task.locked ? Theme.dim-color.transparentize(0.45) : (chk-ta.has-hover ? Theme.accent-color : Theme.dim-color);
+                    border-width: root.task.done ? 0px : 1.5px;
+                    border-color: root.task.locked
+                        ? Theme.dim-color.transparentize(0.55)
+                        : (chk-ta.has-hover ? Theme.focus-ring : Theme.border-strong);
 
                     if root.task.done : VerticalLayout {
                         alignment: center;
@@ -163,7 +204,7 @@ export component TaskRowItem inherits VerticalLayout {
                             VectorIcon {
                                 commands: Theme.ic-check;
                                 stroke-color: Theme.accent-text;
-                                icon-size: 12px * Theme.scale;
+                                icon-size: 11.5px * Theme.scale;
                                 stroke-w: 2.3px;
                             }
                         }
@@ -175,7 +216,7 @@ export component TaskRowItem inherits VerticalLayout {
                             VectorIcon {
                                 commands: Theme.ic-lock;
                                 stroke-color: Theme.dim-color;
-                                icon-size: 11px * Theme.scale;
+                                icon-size: 10.5px * Theme.scale;
                                 stroke-w: 1.9px;
                             }
                         }
@@ -200,15 +241,15 @@ export component TaskRowItem inherits VerticalLayout {
                 }
             }
 
-            // Task Title + Status & Vector-Icon Date Chips
+            // Task Title + Outlined Radix Badges
             VerticalLayout {
                 horizontal-stretch: 1;
                 alignment: center;
                 spacing: 4px * Theme.scale;
 
-                Text {
+                title-text := Text {
                     text: root.task.text;
-                    font-size: 14px * Theme.scale;
+                    font-size: 13.5px * Theme.scale;
                     font-weight: root.task.done ? 400 : 500;
                     color: (root.task.done || root.task.locked) ? Theme.dim-color : Theme.text-color;
                     overflow: TextOverflow.elide;
@@ -220,14 +261,16 @@ export component TaskRowItem inherits VerticalLayout {
 
                     if root.task.has-status : Rectangle {
                         height: 18px * Theme.scale;
-                        border-radius: 5px;
-                        background: root.task.status-color.transparentize(0.85);
+                        border-radius: Theme.radius-sm;
+                        background: root.task.status-color.transparentize(0.88);
+                        border-width: 1px;
+                        border-color: root.task.status-color.transparentize(0.65);
                         HorizontalLayout {
-                            padding-left: 7px;
-                            padding-right: 7px;
+                            padding-left: 6px;
+                            padding-right: 6px;
                             Text {
                                 text: root.task.status-label;
-                                font-size: 10.5px * Theme.scale;
+                                font-size: 10px * Theme.scale;
                                 font-weight: 600;
                                 color: root.task.status-color;
                                 vertical-alignment: center;
@@ -237,8 +280,10 @@ export component TaskRowItem inherits VerticalLayout {
 
                     if root.task.has-date : Rectangle {
                         height: 18px * Theme.scale;
-                        border-radius: 5px;
-                        background: root.task.date-color.transparentize(0.86);
+                        border-radius: Theme.radius-sm;
+                        background: Theme.muted-bg;
+                        border-width: 1px;
+                        border-color: Theme.border-color;
                         HorizontalLayout {
                             padding-left: 6px;
                             padding-right: 7px;
@@ -248,13 +293,13 @@ export component TaskRowItem inherits VerticalLayout {
                                 VectorIcon {
                                     commands: Theme.ic-calendar;
                                     stroke-color: root.task.date-color;
-                                    icon-size: 10.5px * Theme.scale;
+                                    icon-size: 10px * Theme.scale;
                                     stroke-w: 1.9px;
                                 }
                             }
                             Text {
                                 text: root.task.date-label;
-                                font-size: 10.5px * Theme.scale;
+                                font-size: 10px * Theme.scale;
                                 font-weight: 500;
                                 color: root.task.date-color;
                                 vertical-alignment: center;
@@ -271,9 +316,9 @@ export component TaskRowItem inherits VerticalLayout {
                 }
             }
 
-            // Action Controls (28x28px hit targets, vertically centered in each Task card)
+            // Action Controls (Vertically centered Radix Icon Buttons)
             Rectangle {
-                width: task-card.show-actions ? (62px * Theme.scale) : 0px;
+                width: task-card.show-actions ? (60px * Theme.scale) : 0px;
                 visible: task-card.show-actions;
                 clip: true;
 
@@ -282,16 +327,16 @@ export component TaskRowItem inherits VerticalLayout {
 
                     HorizontalLayout {
                         alignment: center;
-                        spacing: 6px * Theme.scale;
+                        spacing: 4px * Theme.scale;
 
                         // Edit Button
                         Rectangle {
                             width: 28px * Theme.scale;
                             height: 28px * Theme.scale;
-                            border-radius: 7px;
-                            background: ed-ta.has-hover ? Theme.accent-color.transparentize(0.82) : Theme.card-color;
+                            border-radius: Theme.radius-md;
+                            background: ed-ta.has-hover ? Theme.muted-bg : Theme.card-color;
                             border-width: 1px;
-                            border-color: ed-ta.has-hover ? Theme.accent-color : Theme.border-color;
+                            border-color: ed-ta.has-hover ? Theme.border-strong : Theme.border-color;
 
                             VerticalLayout {
                                 alignment: center;
@@ -299,8 +344,8 @@ export component TaskRowItem inherits VerticalLayout {
                                     alignment: center;
                                     VectorIcon {
                                         commands: Theme.ic-edit;
-                                        stroke-color: ed-ta.has-hover ? Theme.accent-color : Theme.text-color;
-                                        icon-size: 13.5px * Theme.scale;
+                                        stroke-color: Theme.text-color;
+                                        icon-size: 13px * Theme.scale;
                                         stroke-w: 1.9px;
                                     }
                                 }
@@ -308,7 +353,10 @@ export component TaskRowItem inherits VerticalLayout {
                             ed-ta := TouchArea {
                                 enabled: task-card.show-actions;
                                 mouse-cursor: MouseCursor.pointer;
-                                clicked => { root.open-edit(root.task.id); }
+                                clicked => {
+                                    TooltipState.visible = false;
+                                    root.open-edit(root.task.id);
+                                }
                             }
                         }
 
@@ -316,8 +364,8 @@ export component TaskRowItem inherits VerticalLayout {
                         Rectangle {
                             width: 28px * Theme.scale;
                             height: 28px * Theme.scale;
-                            border-radius: 7px;
-                            background: dl-ta.has-hover ? Theme.danger-color : Theme.card-color;
+                            border-radius: Theme.radius-md;
+                            background: dl-ta.has-hover ? Theme.danger-color.transparentize(0.85) : Theme.card-color;
                             border-width: 1px;
                             border-color: dl-ta.has-hover ? Theme.danger-color : Theme.border-color;
 
@@ -327,8 +375,8 @@ export component TaskRowItem inherits VerticalLayout {
                                     alignment: center;
                                     VectorIcon {
                                         commands: Theme.ic-close;
-                                        stroke-color: dl-ta.has-hover ? #ffffff : Theme.dim-color;
-                                        icon-size: 14px * Theme.scale;
+                                        stroke-color: dl-ta.has-hover ? Theme.danger-color : Theme.dim-color;
+                                        icon-size: 13.5px * Theme.scale;
                                         stroke-w: 1.9px;
                                     }
                                 }
@@ -336,7 +384,10 @@ export component TaskRowItem inherits VerticalLayout {
                             dl-ta := TouchArea {
                                 enabled: task-card.show-actions;
                                 mouse-cursor: MouseCursor.pointer;
-                                clicked => { root.delete-task(root.task.id); }
+                                clicked => {
+                                    TooltipState.visible = false;
+                                    root.delete-task(root.task.id);
+                                }
                             }
                         }
                     }
@@ -351,24 +402,24 @@ export component TaskRowItem inherits VerticalLayout {
         && root.drop-slot == root.total-tasks
         && root.dragging-index != root.total-tasks - 1 : Rectangle {
         width: parent.width;
-        height: 2.5px;
-        border-radius: 1.5px;
-        background: Theme.accent-color;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.focus-ring;
         Rectangle {
             x: 0px;
             y: -2px;
-            width: 6.5px;
-            height: 6.5px;
-            border-radius: 3.5px;
-            background: Theme.accent-color;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.focus-ring;
         }
         Rectangle {
-            x: parent.width - 6.5px;
+            x: parent.width - 6px;
             y: -2px;
-            width: 6.5px;
-            height: 6.5px;
-            border-radius: 3.5px;
-            background: Theme.accent-color;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.focus-ring;
         }
     }
 }

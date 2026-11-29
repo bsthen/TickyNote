@@ -1,0 +1,93 @@
+export global I18n {
+    in-out property <bool> is-km: false;
+
+    // Header Dropdown Menu Items
+    out property <string> lang-toggle-label: root.is-km ? "EN" : "ខ្មែរ";
+    out property <string> menu-language: root.is-km
+        ? "ប្តូរភាសា (English)"
+        : "Language (ខ្មែរ)";
+    out property <string> menu-theme-light: root.is-km ? "ផ្ទៃភ្លឺ (Light)" : "Light Mode";
+    out property <string> menu-theme-dark: root.is-km ? "ផ្ទៃងងឹត (Dark)" : "Dark Mode";
+    out property <string> pdf-short: "PDF";
+
+    // Task Tooltips
+    out property <string> locked-tooltip-prefix: root.is-km
+        ? "ជាប់សោ · បើកនៅ៖ "
+        : "Locked · Unlocks: ";
+
+    // Filter & Empty States
+    out property <[string]> filter-labels: root.is-km
+        ? ["ទាំងអស់", "នៅសល់", "រួចរាល់"]
+        : ["All", "Active", "Done"];
+    out property <string> clear-completed: root.is-km ? "លុបការងាររួចរាល់" : "Clear completed";
+    out property <string> empty-no-tasks: root.is-km
+        ? "មិនទាន់មានការងារនៅឡើយទេ។\nវាយបញ្ចូលខាងក្រោមដើម្បីចាប់ផ្តើម។"
+        : "No tasks recorded yet.\nAdd a task below to get started.";
+    out property <string> empty-filtered: root.is-km
+        ? "មិនមានការងារត្រូវនឹងតម្រងនេះទេ។"
+        : "No tasks match the current filter.";
+
+    // Input & Status Options
+    out property <string> add-task-placeholder: root.is-km ? "បន្ថែមការងារថ្មី…" : "Add a task…";
+    out property <[string]> status-options: root.is-km
+        ? ["ធម្មតា", "ទាប", "កំពុងធ្វើ", "មធ្យម", "ខ្ពស់", "បន្ទាន់", "ផ្អាកបណ្ដោះអាសន្ន"]
+        : ["Normal", "Low", "In progress", "Medium", "High", "Urgent", "On hold"];
+
+    // Sidebar (Workspace Overview)
+    out property <string> workspace-overview: root.is-km ? "ទិដ្ឋភាពទូទៅនៃការងារ" : "Workspace Overview";
+    out property <string> completion-rate: root.is-km ? "អត្រាបញ្ចប់ការងារ" : "COMPLETION RATE";
+    out property <string> on-time-delivery: root.is-km ? "បញ្ចប់ទាន់ពេលវេលា" : "ON-TIME DELIVERY";
+    out property <string> total-tasks: root.is-km ? "ការងារសរុប" : "TOTAL TASKS";
+    out property <string> active-open: root.is-km ? "ការងារនៅសល់" : "ACTIVE / OPEN";
+    out property <string> completed-label: root.is-km ? "បានបញ្ចប់" : "COMPLETED";
+    out property <string> done-today: root.is-km ? "រួចរាល់ថ្ងៃនេះ" : "DONE TODAY";
+    out property <string> workload-breakdown: root.is-km ? "បែងចែកបន្ទុកការងារសកម្ម" : "ACTIVE WORKLOAD BREAKDOWN";
+    out property <string> wl-urgent-high: root.is-km ? "អាទិភាពបន្ទាន់ / ខ្ពស់" : "Urgent / High Priority";
+    out property <string> wl-in-progress: root.is-km ? "កំពុងដំណើរការ" : "In Progress";
+    out property <string> wl-normal-low: root.is-km ? "ធម្មតា / មធ្យម / ទាប" : "Normal / Medium / Low";
+    out property <string> wl-on-hold: root.is-km ? "ផ្អាកបណ្ដោះអាសន្ន" : "On Hold";
+    out property <string> wl-overdue: root.is-km ? "ហួសកាលកំណត់" : "Overdue";
+    out property <string> view-filter: root.is-km ? "តម្រងបង្ហាញ" : "VIEW FILTER";
+    out property <string> reports-data: root.is-km ? "របាយការណ៍ និងទិន្នន័យ" : "REPORTS & DATA";
+    out property <string> export-kpi-pdf: root.is-km ? "នាំចេញ KPI (PDF)" : "Export KPI (PDF)";
+    out property <string> export-json: root.is-km ? "នាំចេញ JSON" : "Export JSON";
+    out property <string> import-json: root.is-km ? "នាំចូល JSON" : "Import JSON";
+
+    // Calendar Date Picker Modal
+    out property <[string]> weekdays: root.is-km
+        ? ["អា", "ច", "អ", "ព", "ព្រ", "សុ", "ស"]
+        : ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+    out property <string> today-btn: root.is-km ? "ថ្ងៃនេះ" : "Today";
+    out property <string> tomorrow-btn: root.is-km ? "ថ្ងៃស្អែក" : "Tomorrow";
+    out property <string> clear-btn: root.is-km ? "សម្អាត" : "Clear";
+    out property <string> done-btn: root.is-km ? "រួចរាល់" : "Done";
+
+    // Emoji Tag Picker Modal
+    out property <string> select-tag-title: root.is-km ? "ជ្រើសរើសស្លាកការងារ" : "Select Task Tag";
+    out property <string> clear-tag-btn: root.is-km ? "ដកស្លាកចេញ" : "Clear Tag";
+    out property <string> close-btn: root.is-km ? "បិទ" : "Close";
+
+    // Edit Task Modal
+    out property <string> edit-task-title: root.is-km ? "កែប្រែការងារ" : "Edit Task";
+    out property <string> due-date-prefix: root.is-km ? "កាលបរិច្ឆេទ៖ " : "Due Date: ";
+    out property <string> cancel-btn: root.is-km ? "បោះបង់" : "Cancel";
+    out property <string> save-changes-btn: root.is-km ? "រក្សាទុកការកែប្រែ" : "Save Changes";
+
+    // Import Confirm Modal
+    out property <string> import-tasks-title: root.is-km ? "នាំចូលការងារ" : "Import Tasks";
+    out property <string> smart-merge-btn: root.is-km ? "បញ្ចូលឆ្លាតវៃ (មិនឱ្យស្ទួន)" : "Smart Merge (Deduplicate & Sync)";
+    out property <string> replace-all-btn: root.is-km ? "ជំនួសការងារដែលមានស្រាប់ទាំងអស់" : "Replace All Existing Tasks";
+
+    // PDF Export Modal
+    out property <string> pdf-modal-title: root.is-km ? "នាំចេញរបាយការណ៍សមិទ្ធផល KPI (PDF)" : "Export KPI Performance Report (PDF)";
+    out property <string> pdf-name-ph: root.is-km ? "រៀបចំដោយ (ឈ្មោះពេញ) *" : "Prepared by (Full Name) *";
+    out property <string> pdf-role-ph: root.is-km ? "តួនាទី / មុខតំណែង" : "Role / Position";
+    out property <string> pdf-dept-ph: root.is-km ? "ផ្នែក / នាយកដ្ឋាន" : "Department";
+    out property <[string]> pdf-period-options: root.is-km
+        ? ["ថ្ងៃនេះ", "សប្តាហ៍នេះ", "ខែនេះ", "ការងារទាំងអស់"]
+        : ["Today", "This Week", "This Month", "All Tasks"];
+    out property <[string]> pdf-scope-options: root.is-km
+        ? ["ការងារទាំងអស់", "តែការងាររួចរាល់", "តែការងារមិនទាន់រួច"]
+        : ["All Tasks", "Completed Only", "Pending Only"];
+    out property <string> generate-pdf-btn: root.is-km ? "បង្កើត និងរក្សាទុក PDF…" : "Generate & Save PDF…";
+}

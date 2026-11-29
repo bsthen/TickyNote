@@ -1,10 +1,20 @@
-import { LineEdit, ComboBox } from "std-widgets.slint";
-import { Theme } from "theme.slint";
-import { VectorIcon, EnterpriseButton } from "widgets.slint";
+import { Theme, CalendarDayItem } from "theme.slint";
+import { I18n } from "i18n.slint";
+import {
+    VectorIcon,
+    RadixButton,
+    RadixInput,
+    RadixSelectTrigger,
+    RadixSelectMenu,
+} from "widgets.slint";
 
 export component DatePickerModal inherits Rectangle {
     in-out property <string> date-buf;
+    in property <string> month-label;
+    in property <[CalendarDayItem]> calendar-days;
 
+    callback step-month(int);
+    callback select-day(string);
     callback step-date(int);
     callback apply-date-buf(string);
     callback set-preset(int);
@@ -14,64 +24,152 @@ export component DatePickerModal inherits Rectangle {
     TouchArea { clicked => { root.close(); } }
 
     Rectangle {
-        width: Math.min(root.width - 28px, 290px * Theme.scale);
-        height: 185px * Theme.scale;
-        border-radius: 12px;
+        width: Math.min(root.width - 24px, 304px * Theme.scale);
+        height: 368px * Theme.scale;
+        border-radius: Theme.radius-xl;
         background: Theme.card-color;
         border-width: 1px;
-        border-color: Theme.accent-color;
+        border-color: Theme.border-strong;
         TouchArea {}
 
         VerticalLayout {
             padding: 14px * Theme.scale;
             spacing: 8px * Theme.scale;
-            Text {
-                text: "Schedule Date (YYYY-MM-DD)";
-                font-size: 13px * Theme.scale;
-                font-weight: 700;
-                color: Theme.text-color;
+
+            // Month Navigation Header
+            HorizontalLayout {
+                spacing: 6px;
+                RadixButton {
+                    width: 28px * Theme.scale;
+                    height: 28px * Theme.scale;
+                    label: "";
+                    icon-commands: Theme.ic-left;
+                    surface-bg: Theme.bg-color;
+                    clicked => { root.step-month(-1); }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.month-label;
+                    font-size: 13px * Theme.scale;
+                    font-weight: 600;
+                    color: Theme.text-color;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                RadixButton {
+                    width: 28px * Theme.scale;
+                    height: 28px * Theme.scale;
+                    label: "";
+                    icon-commands: Theme.ic-right;
+                    surface-bg: Theme.bg-color;
+                    clicked => { root.step-month(1); }
+                }
             }
+
+            // Weekday Headers
+            HorizontalLayout {
+                spacing: 2px * Theme.scale;
+                for wd in I18n.weekdays : Text {
+                    horizontal-stretch: 1;
+                    height: 20px * Theme.scale;
+                    text: wd;
+                    font-size: 10.5px * Theme.scale;
+                    font-weight: 600;
+                    color: Theme.dim-color;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // 6x7 Interactive Monthly Calendar Grid
+            VerticalLayout {
+                spacing: 2px * Theme.scale;
+                for week in [0, 1, 2, 3, 4, 5] : HorizontalLayout {
+                    spacing: 2px * Theme.scale;
+                    for col in [0, 1, 2, 3, 4, 5, 6] : Rectangle {
+                        property <CalendarDayItem> item: root.calendar-days[week * 7 + col];
+
+                        horizontal-stretch: 1;
+                        height: 28px * Theme.scale;
+                        border-radius: Theme.radius-sm;
+                        background: item.is-selected
+                            ? Theme.accent-color
+                            : (day-ta.has-hover
+                                ? Theme.muted-bg
+                                : (item.is-today ? Theme.muted-bg.transparentize(0.25) : transparent));
+                        border-width: item.is-today && !item.is-selected ? 1px : 0px;
+                        border-color: Theme.border-strong;
+
+                        Text {
+                            text: item.day;
+                            font-size: 11.5px * Theme.scale;
+                            font-weight: (item.is-selected || item.is-today) ? 600 : 400;
+                            color: item.is-selected
+                                ? Theme.accent-text
+                                : (item.in-month ? Theme.text-color : Theme.dim-color.transparentize(0.45));
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        day-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.select-day(item.date-str); }
+                        }
+                    }
+                }
+            }
+
+            // Manual YYYY-MM-DD Input + Day Step Buttons
             HorizontalLayout {
                 spacing: 4px;
-                EnterpriseButton {
-                    label: ""; icon-commands: Theme.ic-left; surface-bg: Theme.bg-color;
+                RadixButton {
+                    width: 30px * Theme.scale;
+                    label: "";
+                    icon-commands: Theme.ic-left;
+                    surface-bg: Theme.bg-color;
                     clicked => { root.step-date(-1); }
                 }
-                LineEdit {
+                RadixInput {
                     horizontal-stretch: 1;
                     text <=> root.date-buf;
                     placeholder-text: "YYYY-MM-DD";
+                    surface-bg: Theme.bg-color;
                     edited(val) => { root.apply-date-buf(val); }
+                    accepted => { root.close(); }
                 }
-                EnterpriseButton {
-                    label: ""; icon-commands: Theme.ic-right; surface-bg: Theme.bg-color;
+                RadixButton {
+                    width: 30px * Theme.scale;
+                    label: "";
+                    icon-commands: Theme.ic-right;
+                    surface-bg: Theme.bg-color;
                     clicked => { root.step-date(1); }
                 }
             }
+
+            // Quick Presets + Done
             HorizontalLayout {
                 spacing: 4px;
-                EnterpriseButton {
-                    horizontal-stretch: 1; label: "Today"; surface-bg: Theme.bg-color;
+                RadixButton {
+                    horizontal-stretch: 1;
+                    label: I18n.today-btn;
+                    surface-bg: Theme.bg-color;
                     clicked => { root.set-preset(0); root.close(); }
                 }
-                EnterpriseButton {
-                    horizontal-stretch: 1; label: "Tomorrow"; surface-bg: Theme.bg-color;
+                RadixButton {
+                    horizontal-stretch: 1;
+                    label: I18n.tomorrow-btn;
+                    surface-bg: Theme.bg-color;
                     clicked => { root.set-preset(1); root.close(); }
                 }
-                EnterpriseButton {
-                    horizontal-stretch: 1; label: "+7 Days"; surface-bg: Theme.bg-color;
-                    clicked => { root.set-preset(2); root.close(); }
-                }
-            }
-            HorizontalLayout {
-                alignment: space-between;
-                spacing: 6px;
-                EnterpriseButton {
-                    label: "No date"; muted: true; surface-bg: Theme.bg-color;
+                RadixButton {
+                    label: I18n.clear-btn;
+                    muted: true;
+                    surface-bg: Theme.bg-color;
                     clicked => { root.set-preset(3); root.close(); }
                 }
-                EnterpriseButton {
-                    label: "Apply"; primary: true;
+                RadixButton {
+                    label: I18n.done-btn;
+                    primary: true;
                     clicked => { root.close(); }
                 }
             }
@@ -91,19 +189,19 @@ export component EmojiPickerModal inherits Rectangle {
     Rectangle {
         width: Math.min(root.width - 24px, 296px * Theme.scale);
         height: 255px * Theme.scale;
-        border-radius: 12px;
+        border-radius: Theme.radius-xl;
         background: Theme.card-color;
         border-width: 1px;
-        border-color: Theme.accent-color;
+        border-color: Theme.border-strong;
         TouchArea {}
 
         VerticalLayout {
             padding: 12px * Theme.scale;
             spacing: 5px;
             Text {
-                text: "Select Task Tag";
+                text: I18n.select-tag-title;
                 font-size: 13px * Theme.scale;
-                font-weight: 700;
+                font-weight: 600;
                 color: Theme.text-color;
             }
             for row in root.emoji-rows : HorizontalLayout {
@@ -111,8 +209,8 @@ export component EmojiPickerModal inherits Rectangle {
                 for em in row : Rectangle {
                     horizontal-stretch: 1;
                     height: 26px * Theme.scale;
-                    border-radius: 6px;
-                    background: em-ta.has-hover ? Theme.card-hover : transparent;
+                    border-radius: Theme.radius-sm;
+                    background: em-ta.has-hover ? Theme.muted-bg : transparent;
                     Text {
                         text: em;
                         font-size: 15px * Theme.scale;
@@ -130,15 +228,15 @@ export component EmojiPickerModal inherits Rectangle {
             }
             HorizontalLayout {
                 alignment: space-between;
-                EnterpriseButton {
-                    label: "Clear Tag"; muted: true; surface-bg: Theme.bg-color;
+                RadixButton {
+                    label: I18n.clear-tag-btn; muted: true; surface-bg: Theme.bg-color;
                     clicked => {
                         root.select-emoji("");
                         root.close();
                     }
                 }
-                EnterpriseButton {
-                    label: "Close"; surface-bg: Theme.bg-color;
+                RadixButton {
+                    label: I18n.close-btn; surface-bg: Theme.bg-color;
                     clicked => { root.close(); }
                 }
             }
@@ -150,35 +248,45 @@ export component EditTaskModal inherits Rectangle {
     in-out property <string> edit-emoji;
     in-out property <string> edit-text;
     in-out property <int> edit-status-index;
-    in-out property <string> edit-date-buf;
+    in property <string> edit-date-label;
+
+    property <bool> status-menu-open: false;
 
     callback open-emoji-picker();
-    callback step-date(int);
-    callback apply-date-buf(string);
-    callback set-preset(int);
+    callback open-date-picker();
     callback save();
     callback cancel();
 
     background: #00000099;
-    TouchArea { clicked => { root.cancel(); } }
+    TouchArea {
+        clicked => {
+            if (root.status-menu-open) {
+                root.status-menu-open = false;
+            } else {
+                root.cancel();
+            }
+        }
+    }
 
     Rectangle {
         width: Math.min(root.width - 24px, 350px * Theme.scale);
-        height: 260px * Theme.scale;
-        border-radius: 12px;
+        height: 250px * Theme.scale;
+        border-radius: Theme.radius-xl;
         background: Theme.card-color;
-        border-width: 1.2px;
-        border-color: Theme.accent-color;
-        TouchArea {}
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        TouchArea {
+            clicked => { root.status-menu-open = false; }
+        }
 
         VerticalLayout {
             padding: 14px * Theme.scale;
             spacing: 8px * Theme.scale;
 
             Text {
-                text: "Edit Task";
+                text: I18n.edit-task-title;
                 font-size: 14.5px * Theme.scale;
-                font-weight: 700;
+                font-weight: 600;
                 color: Theme.text-color;
             }
 
@@ -186,11 +294,11 @@ export component EditTaskModal inherits Rectangle {
                 spacing: 6px;
                 Rectangle {
                     width: 36px * Theme.scale;
-                    height: 30px * Theme.scale;
-                    border-radius: 7px;
+                    height: 32px * Theme.scale;
+                    border-radius: Theme.radius-md;
                     background: eem-ta.has-hover ? Theme.card-hover : Theme.bg-color;
                     border-width: 1px;
-                    border-color: Theme.border-color;
+                    border-color: eem-ta.has-hover ? Theme.border-strong : Theme.border-color;
 
                     if root.edit-emoji == "" : VerticalLayout {
                         alignment: center;
@@ -211,67 +319,64 @@ export component EditTaskModal inherits Rectangle {
                     }
                     eem-ta := TouchArea {
                         mouse-cursor: MouseCursor.pointer;
-                        clicked => { root.open-emoji-picker(); }
+                        clicked => {
+                            root.status-menu-open = false;
+                            root.open-emoji-picker();
+                        }
                     }
                 }
 
-                LineEdit {
+                RadixInput {
                     horizontal-stretch: 1;
                     text <=> root.edit-text;
+                    surface-bg: Theme.bg-color;
                     accepted => { root.save(); }
                 }
             }
 
-            ComboBox {
-                model: ["Normal", "Low", "In progress", "Medium", "High", "Urgent", "On hold"];
-                current-index <=> root.edit-status-index;
+            RadixSelectTrigger {
+                options: I18n.status-options;
+                current-index: root.edit-status-index;
+                open: root.status-menu-open;
+                surface-bg: Theme.bg-color;
+                clicked => { root.status-menu-open = !root.status-menu-open; }
             }
 
-            HorizontalLayout {
-                spacing: 4px;
-                EnterpriseButton {
-                    label: ""; icon-commands: Theme.ic-left; surface-bg: Theme.bg-color;
-                    clicked => { root.step-date(-1); }
-                }
-                LineEdit {
-                    horizontal-stretch: 1;
-                    text <=> root.edit-date-buf;
-                    placeholder-text: "YYYY-MM-DD";
-                    edited(val) => { root.apply-date-buf(val); }
-                }
-                EnterpriseButton {
-                    label: ""; icon-commands: Theme.ic-right; surface-bg: Theme.bg-color;
-                    clicked => { root.step-date(1); }
+            RadixButton {
+                label: I18n.due-date-prefix + root.edit-date-label;
+                icon-commands: Theme.ic-calendar;
+                surface-bg: Theme.bg-color;
+                clicked => {
+                    root.status-menu-open = false;
+                    root.open-date-picker();
                 }
             }
 
-            HorizontalLayout {
-                spacing: 4px;
-                EnterpriseButton {
-                    horizontal-stretch: 1; label: "Today"; surface-bg: Theme.bg-color;
-                    clicked => { root.set-preset(0); }
-                }
-                EnterpriseButton {
-                    horizontal-stretch: 1; label: "Tomorrow"; surface-bg: Theme.bg-color;
-                    clicked => { root.set-preset(1); }
-                }
-                EnterpriseButton {
-                    horizontal-stretch: 1; label: "No date"; surface-bg: Theme.bg-color;
-                    clicked => { root.set-preset(3); }
-                }
-            }
+            Rectangle { vertical-stretch: 1; }
 
             HorizontalLayout {
                 alignment: end;
                 spacing: 6px;
-                EnterpriseButton {
-                    label: "Cancel"; muted: true; surface-bg: Theme.bg-color;
+                RadixButton {
+                    label: I18n.cancel-btn; muted: true; surface-bg: Theme.bg-color;
                     clicked => { root.cancel(); }
                 }
-                EnterpriseButton {
-                    label: "Save Changes"; primary: true;
+                RadixButton {
+                    label: I18n.save-changes-btn; primary: true;
                     clicked => { root.save(); }
                 }
+            }
+        }
+
+        if root.status-menu-open : RadixSelectMenu {
+            x: 14px * Theme.scale;
+            y: 114px * Theme.scale;
+            width: parent.width - 28px * Theme.scale;
+            options: I18n.status-options;
+            selected-index: root.edit-status-index;
+            select(idx) => {
+                root.edit-status-index = idx;
+                root.status-menu-open = false;
             }
         }
     }
@@ -289,11 +394,11 @@ export component ImportConfirmModal inherits Rectangle {
 
     Rectangle {
         width: Math.min(root.width - 24px, 340px * Theme.scale);
-        height: 225px * Theme.scale;
-        border-radius: 12px;
+        height: 232px * Theme.scale;
+        border-radius: Theme.radius-xl;
         background: Theme.card-color;
-        border-width: 1.2px;
-        border-color: Theme.accent-color;
+        border-width: 1px;
+        border-color: Theme.border-strong;
         TouchArea {}
 
         VerticalLayout {
@@ -301,9 +406,9 @@ export component ImportConfirmModal inherits Rectangle {
             spacing: 8px * Theme.scale;
 
             Text {
-                text: "Import Tasks";
-                font-size: 15px * Theme.scale;
-                font-weight: 700;
+                text: I18n.import-tasks-title;
+                font-size: 14.5px * Theme.scale;
+                font-weight: 600;
                 color: Theme.text-color;
             }
 
@@ -314,18 +419,18 @@ export component ImportConfirmModal inherits Rectangle {
                 wrap: TextWrap.word-wrap;
             }
 
-            EnterpriseButton {
-                label: "Smart Merge (Deduplicate & Sync)"; primary: true;
+            RadixButton {
+                label: I18n.smart-merge-btn; primary: true;
                 clicked => { root.confirm-merge(); }
             }
 
-            EnterpriseButton {
-                label: "Replace All Existing Tasks"; danger: true; surface-bg: Theme.bg-color;
+            RadixButton {
+                label: I18n.replace-all-btn; danger: true; surface-bg: Theme.bg-color;
                 clicked => { root.confirm-replace(); }
             }
 
-            EnterpriseButton {
-                label: "Cancel"; muted: true; surface-bg: Theme.bg-color;
+            RadixButton {
+                label: I18n.cancel-btn; muted: true; surface-bg: Theme.bg-color;
                 clicked => { root.cancel(); }
             }
         }
@@ -339,20 +444,37 @@ export component PdfExportModal inherits Rectangle {
     in-out property <int> pdf-period-index;
     in-out property <int> pdf-scope-index;
 
+    property <bool> period-menu-open: false;
+    property <bool> scope-menu-open: false;
+
     callback submit();
     callback cancel();
 
     background: #00000099;
-    TouchArea { clicked => { root.cancel(); } }
+    TouchArea {
+        clicked => {
+            if (root.period-menu-open || root.scope-menu-open) {
+                root.period-menu-open = false;
+                root.scope-menu-open = false;
+            } else {
+                root.cancel();
+            }
+        }
+    }
 
     Rectangle {
         width: Math.min(root.width - 24px, 365px * Theme.scale);
-        height: 318px * Theme.scale;
-        border-radius: 12px;
+        height: 330px * Theme.scale;
+        border-radius: Theme.radius-xl;
         background: Theme.card-color;
-        border-width: 1.2px;
-        border-color: Theme.accent-color;
-        TouchArea {}
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        TouchArea {
+            clicked => {
+                root.period-menu-open = false;
+                root.scope-menu-open = false;
+            }
+        }
 
         VerticalLayout {
             padding: 14px * Theme.scale;
@@ -364,63 +486,104 @@ export component PdfExportModal inherits Rectangle {
                     alignment: center;
                     VectorIcon {
                         commands: Theme.ic-chart;
-                        stroke-color: Theme.accent-color;
+                        stroke-color: Theme.text-color;
                         icon-size: 16px * Theme.scale;
                         stroke-w: 2.0px;
                     }
                 }
                 Text {
-                    text: "Export KPI Performance Report (PDF)";
-                    font-size: 14.5px * Theme.scale;
-                    font-weight: 700;
+                    text: I18n.pdf-modal-title;
+                    font-size: 14px * Theme.scale;
+                    font-weight: 600;
                     color: Theme.text-color;
                     vertical-alignment: center;
                 }
             }
 
-            LineEdit {
+            RadixInput {
                 text <=> root.pdf-name;
-                placeholder-text: "Prepared by (Full Name) *";
+                placeholder-text: I18n.pdf-name-ph;
+                surface-bg: Theme.bg-color;
             }
 
             HorizontalLayout {
                 spacing: 6px;
-                LineEdit {
+                RadixInput {
                     horizontal-stretch: 1;
                     text <=> root.pdf-role;
-                    placeholder-text: "Role / Position";
+                    placeholder-text: I18n.pdf-role-ph;
+                    surface-bg: Theme.bg-color;
                 }
-                LineEdit {
+                RadixInput {
                     horizontal-stretch: 1;
                     text <=> root.pdf-dept;
-                    placeholder-text: "Department";
+                    placeholder-text: I18n.pdf-dept-ph;
+                    surface-bg: Theme.bg-color;
                 }
             }
 
-            ComboBox {
-                model: ["Today", "This Week", "This Month", "All Tasks"];
-                current-index <=> root.pdf-period-index;
+            RadixSelectTrigger {
+                options: I18n.pdf-period-options;
+                current-index: root.pdf-period-index;
+                open: root.period-menu-open;
+                surface-bg: Theme.bg-color;
+                clicked => {
+                    root.period-menu-open = !root.period-menu-open;
+                    root.scope-menu-open = false;
+                }
             }
 
-            ComboBox {
-                model: ["All Tasks", "Completed Only", "Pending Only"];
-                current-index <=> root.pdf-scope-index;
+            RadixSelectTrigger {
+                options: I18n.pdf-scope-options;
+                current-index: root.pdf-scope-index;
+                open: root.scope-menu-open;
+                surface-bg: Theme.bg-color;
+                clicked => {
+                    root.scope-menu-open = !root.scope-menu-open;
+                    root.period-menu-open = false;
+                }
             }
+
+            Rectangle { vertical-stretch: 1; }
 
             HorizontalLayout {
                 alignment: end;
                 spacing: 6px;
-                EnterpriseButton {
-                    label: "Cancel"; muted: true; surface-bg: Theme.bg-color;
+                RadixButton {
+                    label: I18n.cancel-btn; muted: true; surface-bg: Theme.bg-color;
                     clicked => { root.cancel(); }
                 }
-                EnterpriseButton {
-                    label: "Generate & Save PDF…";
+                RadixButton {
+                    label: I18n.generate-pdf-btn;
                     icon-commands: Theme.ic-chart;
                     primary: true;
                     enabled: root.pdf-name != "";
                     clicked => { root.submit(); }
                 }
+            }
+        }
+
+        if root.period-menu-open : RadixSelectMenu {
+            x: 14px * Theme.scale;
+            y: 155px * Theme.scale;
+            width: parent.width - 28px * Theme.scale;
+            options: I18n.pdf-period-options;
+            selected-index: root.pdf-period-index;
+            select(idx) => {
+                root.pdf-period-index = idx;
+                root.period-menu-open = false;
+            }
+        }
+
+        if root.scope-menu-open : RadixSelectMenu {
+            x: 14px * Theme.scale;
+            y: 194px * Theme.scale;
+            width: parent.width - 28px * Theme.scale;
+            options: I18n.pdf-scope-options;
+            selected-index: root.pdf-scope-index;
+            select(idx) => {
+                root.pdf-scope-index = idx;
+                root.scope-menu-open = false;
             }
         }
     }

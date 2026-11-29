@@ -23,7 +23,7 @@ export component VectorIcon inherits Rectangle {
     }
 }
 
-export component EnterpriseButton inherits Rectangle {
+export component RadixButton inherits Rectangle {
     in property <string> label;
     in property <string> icon-commands: "";
     in property <bool> primary: false;
@@ -34,15 +34,19 @@ export component EnterpriseButton inherits Rectangle {
 
     callback clicked();
 
-    height: 30px * Theme.scale;
-    border-radius: 7px;
+    height: 31px * Theme.scale;
+    border-radius: Theme.radius-md;
     background: !root.enabled
         ? (root.primary ? Theme.accent-color.transparentize(0.6) : root.surface-bg.transparentize(0.4))
         : root.primary
-            ? (ta.has-hover ? Theme.accent-color.darker(0.08) : Theme.accent-color)
-            : (ta.has-hover ? Theme.card-hover : root.surface-bg);
+            ? (ta.has-hover ? Theme.accent-hover : Theme.accent-color)
+            : (root.danger && ta.has-hover
+                ? Theme.danger-color.transparentize(0.88)
+                : (ta.has-hover ? Theme.card-hover : root.surface-bg));
     border-width: root.primary ? 0px : 1px;
-    border-color: root.danger ? Theme.danger-color : Theme.border-color;
+    border-color: root.danger
+        ? Theme.danger-color.transparentize(0.45)
+        : (ta.has-hover && root.enabled ? Theme.border-strong : Theme.border-color);
 
     HorizontalLayout {
         padding-left: 10px * Theme.scale;
@@ -65,7 +69,7 @@ export component EnterpriseButton inherits Rectangle {
         if root.label != "" : Text {
             text: root.label;
             font-size: 12px * Theme.scale;
-            font-weight: root.primary ? 700 : 500;
+            font-weight: root.primary ? 600 : 500;
             color: !root.enabled
                 ? Theme.dim-color
                 : (root.primary
@@ -79,6 +83,158 @@ export component EnterpriseButton inherits Rectangle {
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.not-allowed;
         clicked => {
             if (root.enabled) { root.clicked(); }
+        }
+    }
+}
+
+export component RadixInput inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder-text: "";
+    in property <length> font-size: 13px * Theme.scale;
+    in property <color> surface-bg: Theme.card-color;
+
+    callback accepted();
+    callback edited(string);
+
+    height: 32px * Theme.scale;
+    border-radius: Theme.radius-md;
+    background: root.surface-bg;
+    border-width: 1px;
+    border-color: ti.has-focus ? Theme.focus-ring : (bg-ta.has-hover ? Theme.border-strong : Theme.border-color);
+    clip: true;
+
+    bg-ta := TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { ti.focus(); }
+    }
+
+    if root.text == "" : Text {
+        x: 10px * Theme.scale;
+        y: 0px;
+        width: parent.width - 20px * Theme.scale;
+        height: parent.height;
+        text: root.placeholder-text;
+        font-size: root.font-size;
+        color: Theme.dim-color;
+        vertical-alignment: center;
+        overflow: TextOverflow.elide;
+    }
+
+    ti := TextInput {
+        x: 10px * Theme.scale;
+        y: 0px;
+        width: parent.width - 20px * Theme.scale;
+        height: parent.height;
+        text <=> root.text;
+        font-size: root.font-size;
+        color: Theme.text-color;
+        vertical-alignment: center;
+        single-line: true;
+        accepted => { root.accepted(); }
+        edited => { root.edited(self.text); }
+    }
+}
+
+export component RadixSelectTrigger inherits Rectangle {
+    in property <[string]> options;
+    in property <int> current-index: 0;
+    in property <bool> open: false;
+    in property <color> surface-bg: Theme.card-color;
+
+    callback clicked();
+
+    height: 31px * Theme.scale;
+    border-radius: Theme.radius-md;
+    background: ta.has-hover || root.open ? Theme.card-hover : root.surface-bg;
+    border-width: 1px;
+    border-color: root.open ? Theme.focus-ring : (ta.has-hover ? Theme.border-strong : Theme.border-color);
+
+    HorizontalLayout {
+        padding-left: 10px * Theme.scale;
+        padding-right: 8px * Theme.scale;
+        spacing: 6px * Theme.scale;
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.options[root.current-index];
+            font-size: 12px * Theme.scale;
+            font-weight: 500;
+            color: Theme.text-color;
+            vertical-alignment: center;
+            overflow: TextOverflow.elide;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            VectorIcon {
+                commands: Theme.ic-chevrons;
+                stroke-color: Theme.dim-color;
+                icon-size: 13px * Theme.scale;
+                stroke-w: 1.8px;
+            }
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component RadixSelectMenu inherits Rectangle {
+    in property <[string]> options;
+    in property <int> selected-index: 0;
+
+    callback select(int);
+
+    height: self.preferred-height;
+    border-radius: Theme.radius-lg;
+    background: Theme.card-color;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    clip: true;
+
+    VerticalLayout {
+        padding: 4px * Theme.scale;
+        spacing: 2px * Theme.scale;
+
+        for opt[idx] in root.options : Rectangle {
+            height: 26px * Theme.scale;
+            border-radius: Theme.radius-sm;
+            background: opt-ta.has-hover
+                ? Theme.muted-bg
+                : (idx == root.selected-index ? Theme.muted-bg.transparentize(0.35) : transparent);
+
+            HorizontalLayout {
+                padding-left: 8px * Theme.scale;
+                padding-right: 8px * Theme.scale;
+                spacing: 6px * Theme.scale;
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: opt;
+                    font-size: 12px * Theme.scale;
+                    font-weight: idx == root.selected-index ? 600 : 400;
+                    color: Theme.text-color;
+                    vertical-alignment: center;
+                    overflow: TextOverflow.elide;
+                }
+
+                if idx == root.selected-index : VerticalLayout {
+                    alignment: center;
+                    VectorIcon {
+                        commands: Theme.ic-check;
+                        stroke-color: Theme.text-color;
+                        icon-size: 12px * Theme.scale;
+                        stroke-w: 2.1px;
+                    }
+                }
+            }
+
+            opt-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.select(idx); }
+            }
         }
     }
 }

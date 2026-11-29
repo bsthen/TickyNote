@@ -1,7 +1,8 @@
-//! Vector KPI summary cards, Donut status chart, and Daily Productivity dual-bar chart.
+//! Bilingual (Khmer / English) Vector KPI summary cards, Donut status chart, and Daily Productivity dual-bar chart.
 
 use super::{
     fonts::FontBook,
+    km_month,
     pdf::{
         Rgba, VectorPage, ACCENT_GOLD, BLUE, BORDER_LIGHT, CARD_BG, GREEN, INK_DARK, INK_MUTED,
         ORANGE, PURPLE, RED, SLATE,
@@ -11,6 +12,8 @@ use super::{
 use crate::models::{Status, Task};
 use chrono::{Datelike, Duration, NaiveDate};
 use std::collections::BTreeMap;
+
+const KM_SHORT_WEEKDAYS: [&str; 7] = ["ចន្ទ", "អង្គារ", "ពុធ", "ព្រហ", "សុក្រ", "សៅរ៍", "អាទិត្យ"];
 
 #[allow(clippy::too_many_arguments)]
 pub fn draw_kpi_cards(
@@ -24,50 +27,91 @@ pub fn draw_kpi_cards(
     on_time_pct: usize,
     active: usize,
     overdue_urgent: usize,
+    is_km: bool,
 ) -> f32 {
     let gap = 10.0;
     let card_w = (content_w - gap * 3.0) / 4.0;
-    let card_h = 62.0;
+    let card_h = 64.0;
     let comp_pct = if total == 0 {
         0
     } else {
         ((done as f32 / total as f32) * 100.0).round() as usize
     };
 
-    let cards: [(&str, String, String, Rgba); 4] = [
-        (
-            "COMPLETION RATE",
-            format!("{comp_pct}%"),
-            format!("{done} of {total} tasks done"),
-            GREEN,
-        ),
-        (
-            "ON-TIME DELIVERY",
-            if done == 0 {
-                "—".to_string()
-            } else {
-                format!("{on_time_pct}%")
-            },
-            if done == 0 {
-                "No completed tasks yet".to_string()
-            } else {
-                "On or before due date".to_string()
-            },
-            BLUE,
-        ),
-        (
-            "ACTIVE / IN PROGRESS",
-            active.to_string(),
-            "Remaining action items".to_string(),
-            ACCENT_GOLD,
-        ),
-        (
-            "OVERDUE / URGENT",
-            overdue_urgent.to_string(),
-            "Needs immediate focus".to_string(),
-            if overdue_urgent > 0 { RED } else { SLATE },
-        ),
-    ];
+    let cards: [(&str, String, String, Rgba); 4] = if is_km {
+        [
+            (
+                "អត្រាបញ្ចប់ការងារ",
+                format!("{comp_pct}%"),
+                format!("រួចរាល់ {done} ក្នុងចំណោម {total} ការងារ"),
+                GREEN,
+            ),
+            (
+                "បញ្ចប់ទាន់ពេលវេលា",
+                if done == 0 {
+                    "—".to_string()
+                } else {
+                    format!("{on_time_pct}%")
+                },
+                if done == 0 {
+                    "មិនទាន់មានការងាររួចរាល់".to_string()
+                } else {
+                    "ទាន់ ឬមុនកាលកំណត់".to_string()
+                },
+                BLUE,
+            ),
+            (
+                "កំពុងដំណើរការ / នៅសល់",
+                active.to_string(),
+                "ការងារដែលត្រូវអនុវត្តបន្ត".to_string(),
+                ACCENT_GOLD,
+            ),
+            (
+                "ហួសកាលកំណត់ / បន្ទាន់",
+                overdue_urgent.to_string(),
+                "ត្រូវការយកចិត្តទុកដាក់បន្ទាន់".to_string(),
+                if overdue_urgent > 0 { RED } else { SLATE },
+            ),
+        ]
+    } else {
+        [
+            (
+                "COMPLETION RATE",
+                format!("{comp_pct}%"),
+                format!("{done} of {total} tasks done"),
+                GREEN,
+            ),
+            (
+                "ON-TIME DELIVERY",
+                if done == 0 {
+                    "—".to_string()
+                } else {
+                    format!("{on_time_pct}%")
+                },
+                if done == 0 {
+                    "No completed tasks yet".to_string()
+                } else {
+                    "On or before due date".to_string()
+                },
+                BLUE,
+            ),
+            (
+                "ACTIVE / IN PROGRESS",
+                active.to_string(),
+                "Remaining action items".to_string(),
+                ACCENT_GOLD,
+            ),
+            (
+                "OVERDUE / URGENT",
+                overdue_urgent.to_string(),
+                "Needs immediate focus".to_string(),
+                if overdue_urgent > 0 { RED } else { SLATE },
+            ),
+        ]
+    };
+
+    let title_sz = if is_km { 7.5 } else { 6.5 };
+    let sub_sz = if is_km { 7.5 } else { 7.0 };
 
     for (i, (title, big_val, sub, accent)) in cards.iter().enumerate() {
         let cx = margin_x + (card_w + gap) * i as f32;
@@ -79,10 +123,10 @@ pub fn draw_kpi_cards(
             fonts,
             title,
             cx + 16.0,
-            y + 8.0,
+            y + 7.5,
             card_w - 20.0,
-            6.5,
-            9.0,
+            title_sz,
+            10.0,
             true,
             INK_MUTED,
             true,
@@ -91,7 +135,7 @@ pub fn draw_kpi_cards(
             fonts,
             big_val,
             cx + 16.0,
-            y + 20.0,
+            y + 20.5,
             card_w - 20.0,
             18.0,
             22.0,
@@ -103,10 +147,10 @@ pub fn draw_kpi_cards(
             fonts,
             sub,
             cx + 16.0,
-            y + 44.0,
+            y + 45.0,
             card_w - 20.0,
-            7.0,
-            10.0,
+            sub_sz,
+            10.5,
             false,
             INK_MUTED,
             true,
@@ -126,23 +170,24 @@ pub fn draw_charts_section(
     tasks: &[&Task],
     period: ReportPeriod,
     today: NaiveDate,
+    is_km: bool,
 ) -> f32 {
     let gap = 12.0;
     let left_w = (content_w - gap) * 0.45;
     let right_w = content_w - gap - left_w;
-    let box_h = 164.0;
+    let box_h = 166.0;
 
     // ── Left Card: Task Breakdown Donut Chart ──
     p.fill_rounded_rect(margin_x, y, left_w, box_h, 7.0, CARD_BG);
     p.stroke_rounded_rect(margin_x, y, left_w, box_h, 7.0, 0.8, BORDER_LIGHT);
     p.draw_text(
         fonts,
-        "TASK BREAKDOWN",
+        if is_km { "ការបែងចែកការងារ" } else { "TASK BREAKDOWN" },
         margin_x + 12.0,
         y + 10.0,
         left_w - 24.0,
-        8.5,
-        11.0,
+        if is_km { 9.2 } else { 8.5 },
+        12.0,
         true,
         INK_DARK,
         true,
@@ -163,24 +208,32 @@ pub fn draw_charts_section(
         .count();
     let normal_low = tasks
         .iter()
-        .filter(|t| {
-            !t.done && matches!(t.status, Status::Normal | Status::Low | Status::Medium)
-        })
+        .filter(|t| !t.done && matches!(t.status, Status::Normal | Status::Low | Status::Medium))
         .count();
 
-    let segments: [(&str, usize, Rgba); 5] = [
-        ("Completed", done_cnt, GREEN),
-        ("In Progress", in_prog, BLUE),
-        ("High / Urgent", high_urg, ORANGE),
-        ("On Hold", on_hold, PURPLE),
-        ("Normal / Medium", normal_low, SLATE),
-    ];
+    let segments: [(&str, usize, Rgba); 5] = if is_km {
+        [
+            ("រួចរាល់", done_cnt, GREEN),
+            ("កំពុងធ្វើ", in_prog, BLUE),
+            ("ខ្ពស់ / បន្ទាន់", high_urg, ORANGE),
+            ("ផ្អាកបណ្ដោះអាសន្ន", on_hold, PURPLE),
+            ("ធម្មតា / មធ្យម", normal_low, SLATE),
+        ]
+    } else {
+        [
+            ("Completed", done_cnt, GREEN),
+            ("In Progress", in_prog, BLUE),
+            ("High / Urgent", high_urg, ORANGE),
+            ("On Hold", on_hold, PURPLE),
+            ("Normal / Medium", normal_low, SLATE),
+        ]
+    };
 
     let total = tasks.len().max(1);
-    let donut_cx = margin_x + 64.0;
-    let donut_cy = y + 92.0;
-    let outer_r = 45.0;
-    let inner_r = 27.0;
+    let donut_cx = margin_x + 62.0;
+    let donut_cy = y + 94.0;
+    let outer_r = 44.0;
+    let inner_r = 26.5;
 
     if tasks.is_empty() {
         p.fill_donut_arc(
@@ -213,7 +266,7 @@ pub fn draw_charts_section(
         fonts,
         &format!("{pct}%"),
         donut_cx,
-        donut_cy - 8.5,
+        donut_cy - 9.0,
         48.0,
         12.0,
         14.0,
@@ -222,28 +275,28 @@ pub fn draw_charts_section(
     );
     p.draw_text_centered(
         fonts,
-        "DONE",
+        if is_km { "រួចរាល់" } else { "DONE" },
         donut_cx,
         donut_cy + 5.0,
-        42.0,
-        6.5,
-        8.5,
+        44.0,
+        if is_km { 7.2 } else { 6.5 },
+        9.5,
         true,
         INK_MUTED,
     );
 
-    let leg_x = margin_x + 122.0;
+    let leg_x = margin_x + 118.0;
     let mut leg_y = y + 38.0;
     for (label, count, col) in &segments {
-        p.fill_rounded_rect(leg_x, leg_y + 1.5, 7.5, 7.5, 1.8, *col);
+        p.fill_rounded_rect(leg_x, leg_y + 2.0, 7.5, 7.5, 1.8, *col);
         p.draw_text(
             fonts,
             &format!("{label}: {count}"),
             leg_x + 12.0,
             leg_y,
-            left_w - 138.0,
-            7.8,
-            11.0,
+            left_w - 134.0,
+            if is_km { 8.0 } else { 7.8 },
+            11.5,
             false,
             INK_DARK,
             true,
@@ -257,46 +310,46 @@ pub fn draw_charts_section(
     p.stroke_rounded_rect(rx, y, right_w, box_h, 7.0, 0.8, BORDER_LIGHT);
     p.draw_text(
         fonts,
-        "DAILY PRODUCTIVITY",
+        if is_km { "ផលិតភាពប្រចាំថ្ងៃ" } else { "DAILY PRODUCTIVITY" },
         rx + 12.0,
         y + 10.0,
-        right_w - 130.0,
-        8.5,
-        11.0,
+        right_w - 132.0,
+        if is_km { 9.2 } else { 8.5 },
+        12.0,
         true,
         INK_DARK,
         true,
     );
 
-    let bleg_x = rx + right_w - 116.0;
-    p.fill_rounded_rect(bleg_x, y + 12.0, 7.0, 7.0, 1.5, SLATE);
+    let bleg_x = rx + right_w - 118.0;
+    p.fill_rounded_rect(bleg_x, y + 12.5, 7.0, 7.0, 1.5, SLATE);
     p.draw_text(
         fonts,
-        "Assigned",
+        if is_km { "បានដាក់" } else { "Assigned" },
         bleg_x + 10.0,
         y + 10.5,
-        45.0,
-        7.5,
-        10.0,
+        46.0,
+        if is_km { 7.8 } else { 7.5 },
+        10.5,
         false,
         INK_MUTED,
         true,
     );
-    p.fill_rounded_rect(bleg_x + 56.0, y + 12.0, 7.0, 7.0, 1.5, GREEN);
+    p.fill_rounded_rect(bleg_x + 58.0, y + 12.5, 7.0, 7.0, 1.5, GREEN);
     p.draw_text(
         fonts,
-        "Completed",
-        bleg_x + 66.0,
+        if is_km { "រួចរាល់" } else { "Completed" },
+        bleg_x + 68.0,
         y + 10.5,
         48.0,
-        7.5,
-        10.0,
+        if is_km { 7.8 } else { 7.5 },
+        10.5,
         false,
         INK_MUTED,
         true,
     );
 
-    let buckets = build_daily_buckets(tasks, period, today);
+    let buckets = build_daily_buckets(tasks, period, today, is_km);
     let max_val = buckets
         .iter()
         .map(|(_, a, d)| (*a).max(*d))
@@ -366,8 +419,8 @@ pub fn draw_charts_section(
             center_x,
             plot_y + plot_h + 5.0,
             slot_w + 4.0,
-            7.2,
-            9.5,
+            if is_km { 7.5 } else { 7.2 },
+            10.0,
             false,
             INK_MUTED,
         );
@@ -380,6 +433,7 @@ fn build_daily_buckets(
     tasks: &[&Task],
     period: ReportPeriod,
     today: NaiveDate,
+    is_km: bool,
 ) -> Vec<(String, usize, usize)> {
     let mut map: BTreeMap<NaiveDate, (usize, usize)> = BTreeMap::new();
 
@@ -403,7 +457,14 @@ fn build_daily_buckets(
         }
         return map
             .into_iter()
-            .map(|(d, (a, c))| (d.format("%a").to_string(), a, c))
+            .map(|(d, (a, c))| {
+                let lbl = if is_km {
+                    KM_SHORT_WEEKDAYS[d.weekday().num_days_from_monday() as usize].to_string()
+                } else {
+                    d.format("%a").to_string()
+                };
+                (lbl, a, c)
+            })
             .collect();
     }
 
@@ -429,6 +490,13 @@ fn build_daily_buckets(
 
     slice
         .iter()
-        .map(|(d, (a, c))| (d.format("%d %b").to_string(), *a, *c))
+        .map(|(d, (a, c))| {
+            let lbl = if is_km {
+                format!("{:02} {}", d.day(), km_month(d.month()))
+            } else {
+                d.format("%d %b").to_string()
+            };
+            (lbl, *a, *c)
+        })
         .collect()
 }

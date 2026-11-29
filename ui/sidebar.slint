@@ -1,6 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { EnterpriseButton } from "widgets.slint";
+import { I18n } from "i18n.slint";
+import { RadixButton } from "widgets.slint";
 
 export component WorkspaceSidebar inherits Rectangle {
     in property <string> version-text;
@@ -23,7 +24,7 @@ export component WorkspaceSidebar inherits Rectangle {
     callback import-json();
 
     width: 315px * Theme.scale;
-    border-radius: 12px;
+    border-radius: Theme.radius-lg;
     background: Theme.surface-color;
     border-width: 1px;
     border-color: Theme.border-color;
@@ -38,23 +39,35 @@ export component WorkspaceSidebar inherits Rectangle {
             HorizontalLayout {
                 alignment: space-between;
                 Text {
-                    text: "Workspace Overview";
-                    font-size: 15px * Theme.scale;
-                    font-weight: 700;
+                    text: I18n.workspace-overview;
+                    font-size: 14.5px * Theme.scale;
+                    font-weight: 600;
                     color: Theme.text-color;
                     vertical-alignment: center;
                 }
-                Text {
-                    text: root.version-text;
-                    font-size: 11px * Theme.scale;
-                    color: Theme.dim-color;
-                    vertical-alignment: center;
+                Rectangle {
+                    height: 20px * Theme.scale;
+                    border-radius: Theme.radius-sm;
+                    background: Theme.muted-bg;
+                    border-width: 1px;
+                    border-color: Theme.border-color;
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        Text {
+                            text: root.version-text;
+                            font-size: 10.5px * Theme.scale;
+                            font-weight: 500;
+                            color: Theme.dim-color;
+                            vertical-alignment: center;
+                        }
+                    }
                 }
             }
 
             // Hero Completion & On-Time KPI Card
             Rectangle {
-                border-radius: 10px;
+                border-radius: Theme.radius-lg;
                 background: Theme.bg-color;
                 border-width: 1px;
                 border-color: Theme.border-color;
@@ -68,25 +81,25 @@ export component WorkspaceSidebar inherits Rectangle {
                         VerticalLayout {
                             spacing: 2px;
                             Text {
-                                text: "COMPLETION RATE";
+                                text: I18n.completion-rate;
                                 font-size: 10px * Theme.scale;
-                                font-weight: 700;
+                                font-weight: 600;
                                 color: Theme.dim-color;
                             }
                             Text {
                                 text: Math.round(root.progress-ratio * 100.0) + "%";
-                                font-size: 30px * Theme.scale;
+                                font-size: 28px * Theme.scale;
                                 font-weight: 700;
-                                color: Theme.accent-color;
+                                color: Theme.text-color;
                             }
                         }
                         VerticalLayout {
                             alignment: end;
                             spacing: 2px;
                             Text {
-                                text: "ON-TIME DELIVERY";
+                                text: I18n.on-time-delivery;
                                 font-size: 10px * Theme.scale;
-                                font-weight: 700;
+                                font-weight: 600;
                                 color: Theme.dim-color;
                                 horizontal-alignment: right;
                             }
@@ -101,15 +114,15 @@ export component WorkspaceSidebar inherits Rectangle {
                     }
 
                     Rectangle {
-                        height: 6px * Theme.scale;
-                        border-radius: 3px;
-                        background: Theme.border-color;
+                        height: 5px * Theme.scale;
+                        border-radius: 2.5px;
+                        background: Theme.muted-bg;
                         Rectangle {
                             x: 0px;
                             y: 0px;
                             height: parent.height;
                             width: parent.width * Math.clamp(root.progress-ratio, 0.0, 1.0);
-                            border-radius: 3px;
+                            border-radius: 2.5px;
                             background: Theme.accent-color;
                         }
                     }
@@ -123,27 +136,27 @@ export component WorkspaceSidebar inherits Rectangle {
                     spacing: 8px * Theme.scale;
                     Rectangle {
                         horizontal-stretch: 1;
-                        border-radius: 9px;
+                        border-radius: Theme.radius-lg;
                         background: Theme.bg-color;
                         border-width: 1px;
                         border-color: Theme.border-color;
                         VerticalLayout {
                             padding: 10px * Theme.scale;
                             spacing: 2px;
-                            Text { text: "TOTAL TASKS"; font-size: 9.5px * Theme.scale; font-weight: 700; color: Theme.dim-color; }
+                            Text { text: I18n.total-tasks; font-size: 9.5px * Theme.scale; font-weight: 600; color: Theme.dim-color; }
                             Text { text: root.total-count; font-size: 19px * Theme.scale; font-weight: 700; color: Theme.text-color; }
                         }
                     }
                     Rectangle {
                         horizontal-stretch: 1;
-                        border-radius: 9px;
+                        border-radius: Theme.radius-lg;
                         background: Theme.bg-color;
                         border-width: 1px;
                         border-color: Theme.border-color;
                         VerticalLayout {
                             padding: 10px * Theme.scale;
                             spacing: 2px;
-                            Text { text: "ACTIVE / OPEN"; font-size: 9.5px * Theme.scale; font-weight: 700; color: Theme.dim-color; }
+                            Text { text: I18n.active-open; font-size: 9.5px * Theme.scale; font-weight: 600; color: Theme.dim-color; }
                             Text { text: root.active-count; font-size: 19px * Theme.scale; font-weight: 700; color: Theme.info-color; }
                         }
                     }
@@ -153,28 +166,28 @@ export component WorkspaceSidebar inherits Rectangle {
                     spacing: 8px * Theme.scale;
                     Rectangle {
                         horizontal-stretch: 1;
-                        border-radius: 9px;
+                        border-radius: Theme.radius-lg;
                         background: Theme.bg-color;
                         border-width: 1px;
                         border-color: Theme.border-color;
                         VerticalLayout {
                             padding: 10px * Theme.scale;
                             spacing: 2px;
-                            Text { text: "COMPLETED"; font-size: 9.5px * Theme.scale; font-weight: 700; color: Theme.dim-color; }
+                            Text { text: I18n.completed-label; font-size: 9.5px * Theme.scale; font-weight: 600; color: Theme.dim-color; }
                             Text { text: root.done-count; font-size: 19px * Theme.scale; font-weight: 700; color: Theme.success-color; }
                         }
                     }
                     Rectangle {
                         horizontal-stretch: 1;
-                        border-radius: 9px;
+                        border-radius: Theme.radius-lg;
                         background: Theme.bg-color;
                         border-width: 1px;
                         border-color: Theme.border-color;
                         VerticalLayout {
                             padding: 10px * Theme.scale;
                             spacing: 2px;
-                            Text { text: "DONE TODAY"; font-size: 9.5px * Theme.scale; font-weight: 700; color: Theme.dim-color; }
-                            Text { text: root.completed-today-count; font-size: 19px * Theme.scale; font-weight: 700; color: Theme.accent-color; }
+                            Text { text: I18n.done-today; font-size: 9.5px * Theme.scale; font-weight: 600; color: Theme.dim-color; }
+                            Text { text: root.completed-today-count; font-size: 19px * Theme.scale; font-weight: 700; color: Theme.text-color; }
                         }
                     }
                 }
@@ -182,7 +195,7 @@ export component WorkspaceSidebar inherits Rectangle {
 
             // Active Workload Breakdown Card
             Rectangle {
-                border-radius: 10px;
+                border-radius: Theme.radius-lg;
                 background: Theme.bg-color;
                 border-width: 1px;
                 border-color: Theme.border-color;
@@ -192,18 +205,18 @@ export component WorkspaceSidebar inherits Rectangle {
                     spacing: 7px * Theme.scale;
 
                     Text {
-                        text: "ACTIVE WORKLOAD BREAKDOWN";
+                        text: I18n.workload-breakdown;
                         font-size: 10px * Theme.scale;
-                        font-weight: 700;
+                        font-weight: 600;
                         color: Theme.dim-color;
                     }
 
                     for row in [
-                        { label: "Urgent / High Priority", val: root.urgent-high-count, dot: Theme.warn-color },
-                        { label: "In Progress", val: root.in-progress-count, dot: Theme.info-color },
-                        { label: "Normal / Medium / Low", val: root.normal-low-count, dot: Theme.success-color },
-                        { label: "On Hold", val: root.on-hold-count, dot: Theme.hold-color },
-                        { label: "Overdue", val: root.overdue-count, dot: Theme.danger-color },
+                        { label: I18n.wl-urgent-high, val: root.urgent-high-count, dot: Theme.warn-color },
+                        { label: I18n.wl-in-progress, val: root.in-progress-count, dot: Theme.info-color },
+                        { label: I18n.wl-normal-low, val: root.normal-low-count, dot: Theme.success-color },
+                        { label: I18n.wl-on-hold, val: root.on-hold-count, dot: Theme.hold-color },
+                        { label: I18n.wl-overdue, val: root.overdue-count, dot: Theme.danger-color },
                     ] : HorizontalLayout {
                         alignment: space-between;
                         HorizontalLayout {
@@ -211,9 +224,9 @@ export component WorkspaceSidebar inherits Rectangle {
                             VerticalLayout {
                                 alignment: center;
                                 Rectangle {
-                                    width: 8px;
-                                    height: 8px;
-                                    border-radius: 4px;
+                                    width: 7px;
+                                    height: 7px;
+                                    border-radius: 3.5px;
                                     background: row.dot;
                                 }
                             }
@@ -227,7 +240,7 @@ export component WorkspaceSidebar inherits Rectangle {
                         Text {
                             text: row.val;
                             font-size: 12px * Theme.scale;
-                            font-weight: 700;
+                            font-weight: 600;
                             color: Theme.text-color;
                             vertical-alignment: center;
                         }
@@ -235,34 +248,36 @@ export component WorkspaceSidebar inherits Rectangle {
                 }
             }
 
-            // View Filter Segmented Control
+            // Radix Tabs / Segmented Control
             VerticalLayout {
                 spacing: 5px * Theme.scale;
                 Text {
-                    text: "VIEW FILTER";
+                    text: I18n.view-filter;
                     font-size: 10px * Theme.scale;
-                    font-weight: 700;
+                    font-weight: 600;
                     color: Theme.dim-color;
                 }
                 Rectangle {
                     height: 30px * Theme.scale;
-                    border-radius: 8px;
-                    background: Theme.bg-color;
+                    border-radius: Theme.radius-md;
+                    background: Theme.muted-bg;
                     border-width: 1px;
                     border-color: Theme.border-color;
 
                     HorizontalLayout {
                         padding: 3px;
                         spacing: 3px;
-                        for lbl[fidx] in ["All", "Active", "Done"] : Rectangle {
+                        for lbl[fidx] in I18n.filter-labels : Rectangle {
                             horizontal-stretch: 1;
-                            border-radius: 6px;
-                            background: root.filter-index == fidx ? Theme.accent-color : transparent;
+                            border-radius: Theme.radius-sm;
+                            background: root.filter-index == fidx ? Theme.card-color : transparent;
+                            border-width: root.filter-index == fidx ? 1px : 0px;
+                            border-color: Theme.border-color;
                             Text {
                                 text: lbl;
                                 font-size: 11.5px * Theme.scale;
-                                font-weight: root.filter-index == fidx ? 700 : 500;
-                                color: root.filter-index == fidx ? Theme.accent-text : Theme.dim-color;
+                                font-weight: root.filter-index == fidx ? 600 : 400;
+                                color: root.filter-index == fidx ? Theme.text-color : Theme.dim-color;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }
@@ -275,18 +290,18 @@ export component WorkspaceSidebar inherits Rectangle {
                 }
             }
 
-            // Reports & Data Transfer (Vector Icons)
+            // Reports & Data Transfer
             VerticalLayout {
                 spacing: 6px * Theme.scale;
                 Text {
-                    text: "REPORTS & DATA";
+                    text: I18n.reports-data;
                     font-size: 10px * Theme.scale;
-                    font-weight: 700;
+                    font-weight: 600;
                     color: Theme.dim-color;
                 }
 
-                EnterpriseButton {
-                    label: "Export KPI Report (PDF)";
+                RadixButton {
+                    label: I18n.export-kpi-pdf;
                     icon-commands: Theme.ic-chart;
                     primary: true;
                     enabled: root.total-count > 0;
@@ -295,16 +310,16 @@ export component WorkspaceSidebar inherits Rectangle {
 
                 HorizontalLayout {
                     spacing: 6px * Theme.scale;
-                    EnterpriseButton {
+                    RadixButton {
                         horizontal-stretch: 1;
-                        label: "Export JSON";
+                        label: I18n.export-json;
                         icon-commands: Theme.ic-export;
                         enabled: root.total-count > 0;
                         clicked => { root.export-json(); }
                     }
-                    EnterpriseButton {
+                    RadixButton {
                         horizontal-stretch: 1;
-                        label: "Import JSON";
+                        label: I18n.import-json;
                         icon-commands: Theme.ic-import;
                         clicked => { root.import-json(); }
                     }

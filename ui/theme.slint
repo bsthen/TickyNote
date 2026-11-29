@@ -22,6 +22,25 @@ export struct DateTabItem {
     is-future: bool,
 }
 
+export struct CalendarDayItem {
+    day: int,
+    date-str: string,
+    in-month: bool,
+    is-today: bool,
+    is-selected: bool,
+}
+
+export global TooltipState {
+    in-out property <bool> visible: false;
+    in-out property <int> owner-id: -1;
+    in-out property <string> title: "";
+    in-out property <string> subtitle: "";
+    in-out property <length> anchor-x: 0px;
+    in-out property <length> anchor-y: 0px;
+    in-out property <length> anchor-w: 0px;
+    in-out property <length> anchor-h: 0px;
+}
+
 export global Theme {
     // Theme & Responsive Viewport State
     in-out property <bool> dark-mode: true;
@@ -31,26 +50,41 @@ export global Theme {
     out property <bool> is-wide: root.window-width >= 720px;
     out property <float> scale: root.base-ui-scale + Math.clamp((root.window-width - 400px) / 1800px, 0.0, 0.12);
 
-    // Enterprise Color Tokens
-    out property <color> bg-color: root.dark-mode ? #181b20 : #f5f3ed;
-    out property <color> surface-color: root.dark-mode ? #20242b : #ffffff;
-    out property <color> card-color: root.dark-mode ? #262b34 : #ffffff;
-    out property <color> card-hover: root.dark-mode ? #2f3540 : #f0ede4;
-    out property <color> border-color: root.dark-mode ? #363d49 : #ded9cc;
-    out property <color> text-color: root.dark-mode ? #eef0f4 : #1f2329;
-    out property <color> dim-color: root.dark-mode ? #8b94a3 : #6e7582;
-    out property <color> accent-color: root.dark-mode ? #f5c451 : #dfa012;
-    out property <color> accent-text: root.dark-mode ? #1c180a : #241900;
-    out property <color> danger-color: root.dark-mode ? #ef6b6b : #d64545;
-    out property <color> success-color: root.dark-mode ? #46c285 : #169650;
+    // Radix / Base UI Sharp Corner Tokens
+    out property <length> radius-sm: 4px;
+    out property <length> radius-md: 5px;
+    out property <length> radius-lg: 6px;
+    out property <length> radius-xl: 8px;
+
+    // Zinc Monochrome Color Tokens
+    out property <color> bg-color: root.dark-mode ? #09090b : #fafafa;
+    out property <color> surface-color: root.dark-mode ? #111113 : #ffffff;
+    out property <color> card-color: root.dark-mode ? #18181b : #ffffff;
+    out property <color> card-hover: root.dark-mode ? #222226 : #f4f4f5;
+    out property <color> muted-bg: root.dark-mode ? #27272a : #f4f4f5;
+    out property <color> border-color: root.dark-mode ? #27272a : #e4e4e7;
+    out property <color> border-strong: root.dark-mode ? #3f3f46 : #d4d4d8;
+    out property <color> focus-ring: root.dark-mode ? #fafafa : #18181b;
+    out property <color> text-color: root.dark-mode ? #fafafa : #09090b;
+    out property <color> dim-color: root.dark-mode ? #a1a1aa : #71717a;
+
+    // High-Contrast Monochrome Primary Tokens
+    out property <color> accent-color: root.dark-mode ? #fafafa : #18181b;
+    out property <color> accent-hover: root.dark-mode ? #e4e4e7 : #27272a;
+    out property <color> accent-text: root.dark-mode ? #09090b : #fafafa;
+
+    // Restrained Radix Semantic Tokens
+    out property <color> danger-color: root.dark-mode ? #f87171 : #dc2626;
+    out property <color> success-color: root.dark-mode ? #4ade80 : #16a34a;
     out property <color> info-color: root.dark-mode ? #60a5fa : #2563eb;
     out property <color> warn-color: root.dark-mode ? #fb923c : #d97706;
-    out property <color> hold-color: root.dark-mode ? #a78bfa : #7c3aed;
+    out property <color> hold-color: root.dark-mode ? #c084fc : #7c3aed;
 
     // Vector SVG Path Library (24x24 viewbox)
     out property <string> ic-sun: "M 12 8 A 4 4 0 1 0 12 16 A 4 4 0 1 0 12 8 Z M 12 2 L 12 4 M 12 20 L 12 22 M 4.93 4.93 L 6.34 6.34 M 17.66 17.66 L 19.07 19.07 M 2 12 L 4 12 M 20 12 L 22 12 M 4.93 19.07 L 6.34 17.66 M 17.66 6.34 L 19.07 4.93";
     out property <string> ic-moon: "M 21 12.79 A 9 9 0 1 1 11.21 3 A 7 7 0 0 0 21 12.79 Z";
     out property <string> ic-pin: "M 12 17 L 12 22 M 5 17 L 19 17 L 17 11 L 17 5 L 18 5 L 18 3 L 6 3 L 6 5 L 7 5 L 7 11 Z";
+    out property <string> ic-globe: "M 12 2 A 10 10 0 1 0 12 22 A 10 10 0 1 0 12 2 Z M 2 12 L 22 12 M 12 2 C 14.5 4.7 16 8.2 16 12 C 16 15.8 14.5 19.3 12 22 C 9.5 19.3 8 15.8 8 12 C 8 8.2 9.5 4.7 12 2 Z";
     out property <string> ic-chart: "M 3 3 L 3 21 L 21 21 M 8 17 L 8 11 M 13 17 L 13 7 M 18 17 L 18 13";
     out property <string> ic-export: "M 21 15 L 21 19 A 2 2 0 0 1 19 21 L 5 21 A 2 2 0 0 1 3 19 L 3 15 M 17 8 L 12 3 L 7 8 M 12 3 L 12 15";
     out property <string> ic-import: "M 21 15 L 21 19 A 2 2 0 0 1 19 21 L 5 21 A 2 2 0 0 1 3 19 L 3 15 M 7 10 L 12 15 L 17 10 M 12 15 L 12 3";
@@ -63,4 +97,5 @@ export global Theme {
     out property <string> ic-close: "M 18 6 L 6 18 M 6 6 L 18 18";
     out property <string> ic-left: "M 15 18 L 9 12 L 15 6";
     out property <string> ic-right: "M 9 18 L 15 12 L 9 6";
+    out property <string> ic-chevrons: "M 7 15 L 12 20 L 17 15 M 7 9 L 12 4 L 17 9";
 }

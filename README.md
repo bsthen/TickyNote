@@ -2,7 +2,7 @@
   <img src="https://github.com/bsthen/TickyNote/blob/main/assets/logo.png?raw=true" alt="TickyNote Logo" width="96" height="96" />
   <h1>TickyNote</h1>
   <p>
-    A lightweight, modern, frameless <strong>Sticky Note &amp; To-Do List</strong> desktop application built with Rust (<code>eframe</code> / <code>egui</code>).
+    A lightweight, zero-GPU (<strong>CPU-only</strong>) <strong>Sticky Note &amp; KPI Task Manager</strong> desktop application built with <strong>Rust</strong> and <strong>Slint</strong>, designed with a clean <strong>Monochrome Radix / Base UI</strong> aesthetic.
   </p>
   <p>
     <a href="https://github.com/bsthen/TickyNote/releases/latest"><strong>Download Latest Release</strong></a> ·
@@ -14,29 +14,44 @@
 
 ## Overview
 
-**TickyNote** is an open-source, single-binary desktop utility designed for developers and everyday users who want a fast, distraction-free task list pinned neatly to the edge of their screen. It runs completely offline with zero external runtime dependencies, making it ideal even for stripped-down OS environments such as Windows 10 Enterprise LTSC.
+**TickyNote** is an open-source, single-binary desktop task utility built for developers and everyday professionals who want a fast, distraction-free workspace anchored neatly to the corner of their screen. Powered by Slint's pure CPU software renderer, it uses **0% GPU** and **~15–20 MB RAM**, running completely offline with zero external runtime dependencies—ideal for laptops (without waking discrete GPUs), virtual machines, and stripped-down OS environments such as Windows 10/11 Enterprise LTSC.
 
 ## Screenshots
 
-| Minimal Sticky Mode | Expanded Workspace Mode |
+| Compact Sticky Mode | Full-Screen KPI Workspace |
 | :---: | :---: |
-| <img src="https://github.com/bsthen/TickyNote/blob/main/assets/screenshot_min.png?raw=true" alt="TickyNote Minimal Mode" width="320" /> | <img src="https://github.com/bsthen/TickyNote/blob/main/assets/screenshot_full.png?raw=true" alt="TickyNote Full Screen Mode" width="520" /> |
+| <img src="https://github.com/bsthen/TickyNote/blob/main/assets/screenshot_min.png?raw=true" alt="TickyNote Compact Mode" width="320" /> | <img src="https://github.com/bsthen/TickyNote/blob/main/assets/screenshot_full.png?raw=true" alt="TickyNote Full Screen Workspace" width="520" /> |
 
 ## Features
 
-- **Frameless Sticky Design:** Custom title bar with rounded corners (`16px`), soft window shadow, and smooth resizing.
-- **Minimal & Expanded Modes:** Launches in a compact `320×460` sticky window near the right edge of your screen, with a one-click toggle (or double-click title bar) to expand into a full workspace dashboard.
-- **Always on Top (Pin):** Keep your daily tasks floating above other windows without blocking your workflow.
-- **Rich Task Management:**
+- **Monochrome Radix / Base UI Design System:**
+  - Minimalist Zinc monochrome palette with `1px` hairline borders, sharp corners (`4px–8px`), custom select menus, rounded-square checkboxes, and keyboard `Esc` dismissal.
+  - Native OS window frame with automatic Dark/Light title bar synchronization (`dwmapi` on Windows) and **Dark / Light Mode** switching.
+  - Compact header overflow menu (`⋯`) to keep the workspace clutter-free.
+- **Responsive Compact & Full-Screen Modes:**
+  - Launches in a compact sticky window anchored cleanly at the bottom-right corner above the taskbar.
+  - Automatically expands into a split-pane **Workspace Overview** dashboard when widened or maximized (`≥ 720px`), displaying **Completion Rate**, **On-Time Delivery %**, KPI stat tiles, and **Active Workload Breakdown**.
+- **Bilingual Interface & Typography (ភាសាខ្មែរ / English):**
+  - Instant one-click language switching between **English** and **Khmer (ភាសាខ្មែរ)** with persisted language preference.
+  - Embedded **Kantumruy Pro** TrueType fonts for crisp Khmer and Latin rendering across all platforms without requiring system font installation.
+- **Rich Task Management & Smart UX:**
   - Quick add (`Enter`), one-click completion checkboxes, and *Clear completed* cleanup.
-  - Full inline editing (`✎` or double-click) for task text, emoji, priority status, and due dates.
-  - Color-coded status levels (*Normal*, *Low*, *In progress*, *Medium*, *High*, *Urgent*, *On hold*).
-  - Built-in **48-emoji picker** with full Unicode/emoji font fallback across Windows, macOS, and Linux.
-- **Dark & Light Themes:** Low-glare Dark Slate default theme with a quick header toggle for Light Mode.
-- **Hardware-Friendly Renderer:** Powered by OpenGL (`glow`) so it runs smoothly even on older GPUs and virtual machines.
-- **Local JSON Storage:** All tasks and preferences are saved automatically offline:
+  - **Drag-and-Drop Reordering** via the 6-dot drag handle (`⋮⋮`) with a live drop-slot indicator line.
+  - Full modal editing (`✎` or double-click) for task title, emoji tag, priority status, and due date.
+  - Color-coded status levels (*Normal*, *Low*, *In progress*, *Medium*, *High*, *Urgent*, *On hold*) and a built-in **48-emoji tag picker**.
+  - **Smart Hover Tooltips:** Automatically displays full text when hovering over truncated long task titles and explains unlock dates on future-dated locked tasks.
+- **Interactive Calendar Date Picker & Date Tabs:**
+  - Visual monthly calendar grid (`Su–Sa`) with month navigation, quick presets (*Today*, *Tomorrow*, *Clear*), and manual `YYYY-MM-DD` entry.
+  - Dynamic date filter tabs and automatic task locking for future-dated items until their scheduled date arrives.
+- **Executive True-Vector KPI PDF Export:**
+  - Generates multi-page A4 vector PDF performance reports in the background without freezing the UI.
+  - Includes KPI summary cards, a vector Donut breakdown chart, a Daily Productivity bar chart, structured task tables, and a sign-off block.
+  - Full **Khmer (Kantumruy Pro)** OpenType shaping (`rustybuzz`) and selectable Unicode text (`ToUnicode` CMap) when exported in Khmer or English.
+- **Offline JSON Storage, Backup & Smart Merge:**
+  - Export tasks to `tasks.json` and import with **Smart Merge** (deduplicating and syncing completion states) or **Replace All**.
+  - All tasks and preferences are stored locally offline:
 
-| Operating System | Storage Path |
+| Operating System | Storage Directory |
 | :--- | :--- |
 | **Windows** | `%APPDATA%\TickyNote\tasks.json` |
 | **macOS** | `~/Library/Application Support/TickyNote/tasks.json` |
@@ -59,9 +74,9 @@ Pre-built binaries for **Windows**, **macOS**, and **Linux** are available on th
   No installation required—run `TickyNote.exe` directly. To launch automatically on startup, press `Win + R`, run `shell:startup`, and place a shortcut to `TickyNote.exe` inside.
 
 - **macOS (Apple Silicon & Intel):**
-  Because the app is ad-hoc signed (not notarized with a paid Apple Developer ID), macOS Gatekeeper will block it on first launch with a *"damaged and can't be opened"* or *"unidentified developer"* warning.
+  Because the app is ad-hoc signed (not notarized with a paid Apple Developer ID), macOS Gatekeeper may block it on first launch with an *"unidentified developer"* or *"damaged and can't be opened"* warning.
   1. Download the `.dmg` (or extract the `.zip`) and drag **`TickyNote.app`** into your **`/Applications`** folder.
-  2. Open **Terminal** and run the following command to clear the quarantine flag and refresh the Dock icon:
+  2. Open **Terminal** and run:
      ```bash
      xattr -cr /Applications/TickyNote.app && killall Dock
      ```
@@ -84,12 +99,12 @@ cd TickyNote
 cargo run --release
 ```
 
-On Debian/Ubuntu Linux, install the required GUI development libraries first:
+On Debian/Ubuntu Linux, install the required X11/Wayland windowing and font development libraries first:
 
 ```bash
 sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-  libxkbcommon-dev libxkbcommon-x11-dev libssl-dev libgtk-3-dev libwayland-dev \
-  libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev pkg-config
+  libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev libxcursor-dev \
+  libxrandr-dev libxi-dev libfontconfig1-dev pkg-config
 ```
 
 ## Contributing

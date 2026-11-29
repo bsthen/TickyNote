@@ -1,4 +1,4 @@
-//! Executive True-Vector A4 KPI Report generator with selectable text, charts, and pagination.
+//! Bilingual (Khmer / English) Executive True-Vector A4 KPI Report generator with Kantumruy Pro support.
 
 mod charts;
 mod fonts;
@@ -6,7 +6,7 @@ mod pdf;
 
 use crate::models::{logo_rgba, Status, Task, VERSION};
 use charts::{draw_charts_section, draw_kpi_cards};
-use chrono::{Datelike, Duration, Local, NaiveDate};
+use chrono::{Datelike, Duration, Local, NaiveDate, Timelike};
 use fonts::FontBook;
 use pdf::{
     assemble_vector_pdf, Rgba, VectorPage, ACCENT_GOLD, BLUE, BORDER_LIGHT, CARD_BG, GREEN,
@@ -18,6 +18,57 @@ const MARGIN_X: f32 = 32.0;
 const MARGIN_TOP: f32 = 28.0;
 const MARGIN_BOTTOM: f32 = 36.0;
 const CONTENT_W: f32 = PAGE_W - MARGIN_X * 2.0;
+
+const KM_MONTHS: [&str; 12] = [
+    "មករា",
+    "កុម្ភៈ",
+    "មីនា",
+    "មេសា",
+    "ឧសភា",
+    "មិថុនា",
+    "កក្កដា",
+    "សីហា",
+    "កញ្ញា",
+    "តុលា",
+    "វិច្ឆិកា",
+    "ធ្នូ",
+];
+
+pub(crate) fn km_month(month: u32) -> &'static str {
+    KM_MONTHS[(month.saturating_sub(1) as usize).min(11)]
+}
+
+fn format_date_localized(d: NaiveDate, is_km: bool) -> String {
+    if is_km {
+        format!("{:02} {} {}", d.day(), km_month(d.month()), d.year())
+    } else {
+        d.format("%d %b %Y").to_string()
+    }
+}
+
+fn format_short_date_localized(d: NaiveDate, is_km: bool) -> String {
+    if is_km {
+        format!("{:02} {}", d.day(), km_month(d.month()))
+    } else {
+        d.format("%d %b").to_string()
+    }
+}
+
+fn priority_label_localized(status: Status, is_km: bool) -> &'static str {
+    if is_km {
+        match status {
+            Status::Normal => "ធម្មតា",
+            Status::Low => "ទាប",
+            Status::InProgress => "កំពុងធ្វើ",
+            Status::Medium => "មធ្យម",
+            Status::High => "ខ្ពស់",
+            Status::Urgent => "បន្ទាន់",
+            Status::OnHold => "ផ្អាកបណ្ដោះអាសន្ន",
+        }
+    } else {
+        status.label()
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReportPeriod {
@@ -35,26 +86,58 @@ impl ReportPeriod {
         ReportPeriod::AllTasks,
     ];
 
-    pub fn label(self) -> &'static str {
-        match self {
-            ReportPeriod::Today => "Today",
-            ReportPeriod::ThisWeek => "This Week",
-            ReportPeriod::ThisMonth => "This Month",
-            ReportPeriod::AllTasks => "All Tasks",
+    pub fn label(self, is_km: bool) -> &'static str {
+        if is_km {
+            match self {
+                ReportPeriod::Today => "ថ្ងៃនេះ",
+                ReportPeriod::ThisWeek => "សប្តាហ៍នេះ",
+                ReportPeriod::ThisMonth => "ខែនេះ",
+                ReportPeriod::AllTasks => "ការងារទាំងអស់",
+            }
+        } else {
+            match self {
+                ReportPeriod::Today => "Today",
+                ReportPeriod::ThisWeek => "This Week",
+                ReportPeriod::ThisMonth => "This Month",
+                ReportPeriod::AllTasks => "All Tasks",
+            }
         }
     }
 
-    pub fn range_text(self, today: NaiveDate) -> String {
+    pub fn range_text(self, today: NaiveDate, is_km: bool) -> String {
         match self {
-            ReportPeriod::Today => today.format("%d %b %Y").to_string(),
+            ReportPeriod::Today => format_date_localized(today, is_km),
             ReportPeriod::ThisWeek => {
                 let offset = today.weekday().num_days_from_monday() as i64;
                 let mon = today - Duration::days(offset);
                 let sun = mon + Duration::days(6);
-                format!("{} – {}", mon.format("%d %b"), sun.format("%d %b %Y"))
+                if is_km {
+                    format!(
+                        "{:02} {} – {:02} {} {}",
+                        mon.day(),
+                        km_month(mon.month()),
+                        sun.day(),
+                        km_month(sun.month()),
+                        sun.year()
+                    )
+                } else {
+                    format!("{} – {}", mon.format("%d %b"), sun.format("%d %b %Y"))
+                }
             }
-            ReportPeriod::ThisMonth => today.format("%B %Y").to_string(),
-            ReportPeriod::AllTasks => "All Recorded Dates".to_string(),
+            ReportPeriod::ThisMonth => {
+                if is_km {
+                    format!("{} {}", km_month(today.month()), today.year())
+                } else {
+                    today.format("%B %Y").to_string()
+                }
+            }
+            ReportPeriod::AllTasks => {
+                if is_km {
+                    "កាលបរិច្ឆេទដែលបានកត់ត្រាទាំងអស់".to_string()
+                } else {
+                    "All Recorded Dates".to_string()
+                }
+            }
         }
     }
 
@@ -96,6 +179,7 @@ pub struct ReportConfig {
     pub author_dept: String,
     pub period: ReportPeriod,
     pub scope: ReportScope,
+    pub is_km: bool,
 }
 
 pub fn generate_kpi_pdf(
@@ -103,19 +187,36 @@ pub fn generate_kpi_pdf(
     all_tasks: &[Task],
     config: &ReportConfig,
 ) -> Result<usize, String> {
+    let is_km = config.is_km;
     if config.author_name.trim().is_empty() {
-        return Err("Prepared by (Full Name) is required for the PDF report.".to_string());
+        return Err(if is_km {
+            "សូមបញ្ចូលឈ្មោះអ្នករៀបចំរបាយការណ៍ជាមុនសិន។".to_string()
+        } else {
+            "Prepared by (Full Name) is required for the PDF report.".to_string()
+        });
     }
 
-    let today = Local::now().date_naive();
-    let generated_at = Local::now().format("%d %b %Y, %H:%M").to_string();
+    let now = Local::now();
+    let today = now.date_naive();
+    let generated_at = if is_km {
+        format!(
+            "{:02} {} {}, {:02}:{:02}",
+            now.day(),
+            km_month(now.month()),
+            now.year(),
+            now.hour(),
+            now.minute()
+        )
+    } else {
+        now.format("%d %b %Y, %H:%M").to_string()
+    };
 
     let period_tasks: Vec<&Task> = all_tasks
         .iter()
         .filter(|t| config.period.matches(t, today))
         .collect();
 
-    let mut fonts = FontBook::load_system()?;
+    let mut fonts = FontBook::load(is_km)?;
     let logo = logo_rgba(128);
     let has_logo = logo.is_some();
 
@@ -164,6 +265,7 @@ pub fn generate_kpi_pdf(
         on_time_pct,
         pending_tasks.len(),
         overdue_urgent,
+        is_km,
     );
     y += 14.0;
 
@@ -177,6 +279,7 @@ pub fn generate_kpi_pdf(
         &period_tasks,
         config.period,
         today,
+        is_km,
     );
     y += 18.0;
 
@@ -185,6 +288,11 @@ pub fn generate_kpi_pdf(
     let show_pending = matches!(config.scope, ReportScope::All | ReportScope::PendingOnly);
 
     if show_completed {
+        let sec_title = if is_km {
+            "ការងារដែលបានបញ្ចប់"
+        } else {
+            "COMPLETED TASKS"
+        };
         y = draw_task_table(
             &mut page,
             &mut pages,
@@ -193,7 +301,7 @@ pub fn generate_kpi_pdf(
             config,
             today,
             &generated_at,
-            "COMPLETED TASKS",
+            sec_title,
             GREEN,
             &done_tasks,
             true,
@@ -202,6 +310,11 @@ pub fn generate_kpi_pdf(
     }
 
     if show_pending {
+        let sec_title = if is_km {
+            "ការងារនៅសល់ និងត្រូវអនុវត្តបន្ត"
+        } else {
+            "PENDING & UPCOMING ACTION ITEMS"
+        };
         y = draw_task_table(
             &mut page,
             &mut pages,
@@ -210,7 +323,7 @@ pub fn generate_kpi_pdf(
             config,
             today,
             &generated_at,
-            "PENDING & UPCOMING ACTION ITEMS",
+            sec_title,
             BLUE,
             &pending_tasks,
             false,
@@ -245,33 +358,37 @@ fn draw_page_header(
     full_header: bool,
     has_logo: bool,
 ) -> f32 {
+    let is_km = config.is_km;
     let y = MARGIN_TOP;
     p.fill_rounded_rect(MARGIN_X, y, CONTENT_W, 3.5, 1.8, ACCENT_GOLD);
+
+    let report_title = if is_km {
+        "របាយការណ៍សមិទ្ធផលការងារ និង KPI"
+    } else {
+        "WORK & KPI PERFORMANCE REPORT"
+    };
 
     if !full_header {
         p.draw_text(
             fonts,
-            &format!(
-                "WORK & KPI PERFORMANCE REPORT  ·  {}",
-                config.author_name.trim()
-            ),
+            &format!("{report_title}  ·  {}", config.author_name.trim()),
             MARGIN_X,
             y + 10.0,
             CONTENT_W - 140.0,
-            8.0,
-            11.0,
+            if is_km { 8.5 } else { 8.0 },
+            11.5,
             true,
             INK_MUTED,
             true,
         );
         p.draw_text_right(
             fonts,
-            &config.period.range_text(today),
+            &config.period.range_text(today, is_km),
             MARGIN_X + CONTENT_W,
             y + 10.0,
             135.0,
-            8.0,
-            11.0,
+            if is_km { 8.5 } else { 8.0 },
+            11.5,
             false,
             INK_MUTED,
         );
@@ -287,28 +404,38 @@ fn draw_page_header(
 
     p.draw_text(
         fonts,
-        "WORK & KPI PERFORMANCE REPORT",
+        report_title,
         title_x,
         top,
         305.0,
-        13.5,
-        17.0,
+        if is_km { 13.0 } else { 13.5 },
+        17.5,
         true,
         INK_DARK,
         true,
     );
+
+    let sub_line = if is_km {
+        format!(
+            "រយៈពេល៖ {} ({})   ·   បង្កើតនៅ៖ {generated_at}",
+            config.period.label(true),
+            config.period.range_text(today, true)
+        )
+    } else {
+        format!(
+            "Period: {} ({})   ·   Generated: {generated_at}",
+            config.period.label(false),
+            config.period.range_text(today, false)
+        )
+    };
     p.draw_text(
         fonts,
-        &format!(
-            "Period: {} ({})   ·   Generated: {generated_at}",
-            config.period.label(),
-            config.period.range_text(today)
-        ),
+        &sub_line,
         title_x,
-        top + 19.0,
+        top + 20.0,
         305.0,
-        7.8,
-        10.5,
+        if is_km { 8.2 } else { 7.8 },
+        11.0,
         false,
         INK_MUTED,
         true,
@@ -316,19 +443,19 @@ fn draw_page_header(
 
     // Right Identity Card (Prepared by User)
     let id_w = 182.0;
-    let id_h = 42.0;
+    let id_h = 44.0;
     let id_x = MARGIN_X + CONTENT_W - id_w;
     p.fill_rounded_rect(id_x, top - 2.0, id_w, id_h, 5.0, CARD_BG);
     p.stroke_rounded_rect(id_x, top - 2.0, id_w, id_h, 5.0, 0.8, BORDER_LIGHT);
 
     p.draw_text(
         fonts,
-        "PREPARED BY",
+        if is_km { "រៀបចំដោយ" } else { "PREPARED BY" },
         id_x + 9.0,
-        top + 2.5,
+        top + 2.0,
         id_w - 18.0,
-        6.2,
-        8.0,
+        if is_km { 7.2 } else { 6.2 },
+        9.0,
         true,
         INK_MUTED,
         true,
@@ -337,10 +464,10 @@ fn draw_page_header(
         fonts,
         config.author_name.trim(),
         id_x + 9.0,
-        top + 12.0,
+        top + 12.5,
         id_w - 18.0,
         9.5,
-        12.0,
+        12.5,
         true,
         INK_DARK,
         true,
@@ -354,7 +481,11 @@ fn draw_page_header(
         meta_parts.push(config.author_dept.trim());
     }
     let meta_line = if meta_parts.is_empty() {
-        "TickyNote Workspace".to_string()
+        if is_km {
+            "ប្រព័ន្ធគ្រប់គ្រងការងារ TickyNote".to_string()
+        } else {
+            "TickyNote Workspace".to_string()
+        }
     } else {
         meta_parts.join("  ·  ")
     };
@@ -362,10 +493,10 @@ fn draw_page_header(
         fonts,
         &meta_line,
         id_x + 9.0,
-        top + 25.5,
+        top + 26.5,
         id_w - 18.0,
-        7.2,
-        9.5,
+        if is_km { 7.6 } else { 7.2 },
+        10.0,
         false,
         INK_MUTED,
         true,
@@ -388,49 +519,54 @@ fn draw_task_table(
     tasks: &[&Task],
     is_completed_table: bool,
 ) -> f32 {
+    let is_km = config.is_km;
     if y + 54.0 > PAGE_H - MARGIN_BOTTOM {
         pages.push(std::mem::replace(page, VectorPage::new()));
         y = draw_page_header(page, fonts, config, today, generated_at, false, false);
     }
 
-    page.fill_rounded_rect(MARGIN_X, y + 1.0, 3.5, 12.5, 1.8, badge_color);
+    page.fill_rounded_rect(MARGIN_X, y + 1.0, 3.5, 13.0, 1.8, badge_color);
     page.draw_text(
         fonts,
         &format!("{section_title} ({})", tasks.len()),
         MARGIN_X + 10.0,
         y,
         CONTENT_W - 14.0,
-        9.5,
-        13.5,
+        if is_km { 10.0 } else { 9.5 },
+        14.0,
         true,
         INK_DARK,
         true,
     );
-    y += 18.5;
+    y += 19.0;
 
-    y = draw_table_column_header(page, fonts, y, is_completed_table);
+    y = draw_table_column_header(page, fonts, y, is_completed_table, is_km);
 
     if tasks.is_empty() {
-        page.fill_rect(MARGIN_X, y, CONTENT_W, 24.0, CARD_BG);
+        page.fill_rect(MARGIN_X, y, CONTENT_W, 25.0, CARD_BG);
         page.draw_text(
             fonts,
-            "No tasks in this category for the selected period.",
+            if is_km {
+                "មិនមានការងារក្នុងផ្នែកនេះសម្រាប់រយៈពេលដែលបានជ្រើសរើសទេ។"
+            } else {
+                "No tasks in this category for the selected period."
+            },
             MARGIN_X + 10.0,
             y + 6.5,
             CONTENT_W - 20.0,
-            8.0,
-            11.0,
+            if is_km { 8.4 } else { 8.0 },
+            11.5,
             false,
             INK_MUTED,
             true,
         );
-        return y + 24.0;
+        return y + 25.0;
     }
 
-    let col_num_w = 24.0;
-    let col_prio_w = 68.0;
-    let col_due_w = 74.0;
-    let col_end_w = 92.0;
+    let col_num_w = 22.0;
+    let col_prio_w = 78.0;
+    let col_due_w = 78.0;
+    let col_end_w = 96.0;
     let col_desc_w = CONTENT_W - col_num_w - col_prio_w - col_due_w - col_end_w - 20.0;
 
     for (idx, task) in tasks.iter().enumerate() {
@@ -442,30 +578,35 @@ fn draw_task_table(
             0.0,
             col_desc_w,
             8.8,
-            12.0,
+            13.0,
             false,
             INK_DARK,
             false,
         );
-        let row_h = (text_h + 11.0).max(23.0);
+        let row_h = (text_h + 11.0).max(24.0);
 
         if y + row_h > PAGE_H - MARGIN_BOTTOM {
             pages.push(std::mem::replace(page, VectorPage::new()));
             y = draw_page_header(page, fonts, config, today, generated_at, false, false);
+            let cont_lbl = if is_km {
+                format!("{section_title} (ត)")
+            } else {
+                format!("{section_title} (CONTINUED)")
+            };
             page.draw_text(
                 fonts,
-                &format!("{section_title} (CONTINUED)"),
+                &cont_lbl,
                 MARGIN_X,
                 y,
                 CONTENT_W,
-                8.5,
-                11.5,
+                if is_km { 9.0 } else { 8.5 },
+                12.0,
                 true,
                 INK_MUTED,
                 true,
             );
-            y += 15.0;
-            y = draw_table_column_header(page, fonts, y, is_completed_table);
+            y += 16.0;
+            y = draw_table_column_header(page, fonts, y, is_completed_table, is_km);
         }
 
         if idx % 2 == 1 {
@@ -490,7 +631,7 @@ fn draw_task_table(
             text_y,
             col_num_w,
             8.5,
-            11.5,
+            12.0,
             false,
             INK_MUTED,
             true,
@@ -504,7 +645,7 @@ fn draw_task_table(
             text_y,
             col_desc_w,
             8.8,
-            12.0,
+            13.0,
             false,
             INK_DARK,
             true,
@@ -522,12 +663,12 @@ fn draw_task_table(
         };
         page.draw_text(
             fonts,
-            task.status.label(),
+            priority_label_localized(task.status, is_km),
             cx,
             text_y,
             col_prio_w,
-            8.2,
-            11.5,
+            if is_km { 8.0 } else { 8.2 },
+            12.0,
             true,
             prio_rgb,
             true,
@@ -536,8 +677,14 @@ fn draw_task_table(
 
         let due_str = task
             .date
-            .map(|d| d.format("%d %b %Y").to_string())
-            .unwrap_or_else(|| "No date".to_string());
+            .map(|d| format_date_localized(d, is_km))
+            .unwrap_or_else(|| {
+                if is_km {
+                    "គ្មានកាលបរិច្ឆេទ".to_string()
+                } else {
+                    "No date".to_string()
+                }
+            });
         let overdue = !task.done && task.date.is_some_and(|d| d < today);
         page.draw_text(
             fonts,
@@ -545,8 +692,8 @@ fn draw_task_table(
             cx,
             text_y,
             col_due_w,
-            8.2,
-            11.5,
+            if is_km { 8.0 } else { 8.2 },
+            12.0,
             overdue,
             if overdue { (210, 35, 35) } else { INK_MUTED },
             true,
@@ -557,34 +704,76 @@ fn draw_task_table(
             let done_date = task.completed_at.map(|d| d.date_naive()).unwrap_or(today);
             let on_time = task.date.is_none_or(|due| done_date <= due);
             let (tag, tag_bg, tag_fg) = if on_time {
-                ("ON TIME", (220, 252, 231, 255), (21, 128, 61))
+                (
+                    if is_km { "ទាន់ពេល" } else { "ON TIME" },
+                    (220, 252, 231, 255),
+                    (21, 128, 61),
+                )
             } else {
-                ("LATE", (254, 243, 199, 255), (180, 83, 9))
+                (
+                    if is_km { "យឺតពេល" } else { "LATE" },
+                    (254, 243, 199, 255),
+                    (180, 83, 9),
+                )
             };
-            page.fill_rounded_rect(cx, text_y - 0.5, 44.0, 12.5, 3.0, tag_bg);
-            page.draw_text_centered(fonts, tag, cx + 22.0, text_y + 1.5, 42.0, 6.5, 8.5, true, tag_fg);
+            let badge_w = if is_km { 48.0 } else { 44.0 };
+            page.fill_rounded_rect(cx, text_y - 0.5, badge_w, 13.0, 3.0, tag_bg);
+            page.draw_text_centered(
+                fonts,
+                tag,
+                cx + badge_w * 0.5,
+                text_y + 1.2,
+                badge_w - 2.0,
+                if is_km { 7.2 } else { 6.5 },
+                9.5,
+                true,
+                tag_fg,
+            );
             page.draw_text(
                 fonts,
-                &done_date.format("%d %b").to_string(),
-                cx + 49.0,
+                &format_short_date_localized(done_date, is_km),
+                cx + badge_w + 4.0,
                 text_y + 0.5,
-                42.0,
-                7.5,
-                10.0,
+                44.0,
+                if is_km { 7.6 } else { 7.5 },
+                10.5,
                 false,
                 INK_MUTED,
                 true,
             );
         } else {
             let (tag, tag_bg, tag_fg) = if overdue {
-                ("OVERDUE", (254, 226, 226, 255), (185, 28, 28))
+                (
+                    if is_km { "ហួសកំណត់" } else { "OVERDUE" },
+                    (254, 226, 226, 255),
+                    (185, 28, 28),
+                )
             } else if task.is_future(today) {
-                ("SCHEDULED", (241, 245, 249, 255), (71, 85, 105))
+                (
+                    if is_km { "បានកំណត់" } else { "SCHEDULED" },
+                    (241, 245, 249, 255),
+                    (71, 85, 105),
+                )
             } else {
-                ("ACTIVE", (219, 234, 254, 255), (29, 78, 216))
+                (
+                    if is_km { "កំពុងធ្វើ" } else { "ACTIVE" },
+                    (219, 234, 254, 255),
+                    (29, 78, 216),
+                )
             };
-            page.fill_rounded_rect(cx, text_y - 0.5, 56.0, 12.5, 3.0, tag_bg);
-            page.draw_text_centered(fonts, tag, cx + 28.0, text_y + 1.5, 54.0, 6.5, 8.5, true, tag_fg);
+            let badge_w = if is_km { 62.0 } else { 56.0 };
+            page.fill_rounded_rect(cx, text_y - 0.5, badge_w, 13.0, 3.0, tag_bg);
+            page.draw_text_centered(
+                fonts,
+                tag,
+                cx + badge_w * 0.5,
+                text_y + 1.2,
+                badge_w - 2.0,
+                if is_km { 7.2 } else { 6.5 },
+                9.5,
+                true,
+                tag_fg,
+            );
         }
 
         y += row_h;
@@ -598,38 +787,73 @@ fn draw_table_column_header(
     fonts: &mut FontBook,
     y: f32,
     is_completed_table: bool,
+    is_km: bool,
 ) -> f32 {
-    let h = 20.0;
+    let h = 21.0;
     p.fill_rounded_rect(MARGIN_X, y, CONTENT_W, h, 4.0, (241, 245, 249, 255));
 
-    let col_num_w = 24.0;
-    let col_prio_w = 68.0;
-    let col_due_w = 74.0;
-    let col_end_w = 92.0;
+    let col_num_w = 22.0;
+    let col_prio_w = 78.0;
+    let col_due_w = 78.0;
+    let col_end_w = 96.0;
     let col_desc_w = CONTENT_W - col_num_w - col_prio_w - col_due_w - col_end_w - 20.0;
 
+    let sz = if is_km { 8.0 } else { 7.2 };
     let ty = y + 5.0;
     let mut cx = MARGIN_X + 8.0;
-    p.draw_text(fonts, "#", cx, ty, col_num_w, 7.2, 9.5, true, INK_MUTED, true);
+    p.draw_text(fonts, "#", cx, ty, col_num_w, 7.2, 10.0, true, INK_MUTED, true);
     cx += col_num_w;
-    p.draw_text(fonts, "TASK DESCRIPTION", cx, ty, col_desc_w, 7.2, 9.5, true, INK_MUTED, true);
-    cx += col_desc_w + 8.0;
-    p.draw_text(fonts, "PRIORITY", cx, ty, col_prio_w, 7.2, 9.5, true, INK_MUTED, true);
-    cx += col_prio_w;
-    p.draw_text(fonts, "DUE DATE", cx, ty, col_due_w, 7.2, 9.5, true, INK_MUTED, true);
-    cx += col_due_w;
     p.draw_text(
         fonts,
-        if is_completed_table { "DELIVERY" } else { "STATUS" },
+        if is_km { "បរិយាយការងារ" } else { "TASK DESCRIPTION" },
         cx,
         ty,
-        col_end_w,
-        7.2,
-        9.5,
+        col_desc_w,
+        sz,
+        10.5,
         true,
         INK_MUTED,
         true,
     );
+    cx += col_desc_w + 8.0;
+    p.draw_text(
+        fonts,
+        if is_km { "អាទិភាព" } else { "PRIORITY" },
+        cx,
+        ty,
+        col_prio_w,
+        sz,
+        10.5,
+        true,
+        INK_MUTED,
+        true,
+    );
+    cx += col_prio_w;
+    p.draw_text(
+        fonts,
+        if is_km { "កាលកំណត់" } else { "DUE DATE" },
+        cx,
+        ty,
+        col_due_w,
+        sz,
+        10.5,
+        true,
+        INK_MUTED,
+        true,
+    );
+    cx += col_due_w;
+    let end_hdr = if is_km {
+        if is_completed_table {
+            "ការប្រគល់"
+        } else {
+            "ស្ថានភាព"
+        }
+    } else if is_completed_table {
+        "DELIVERY"
+    } else {
+        "STATUS"
+    };
+    p.draw_text(fonts, end_hdr, cx, ty, col_end_w, sz, 10.5, true, INK_MUTED, true);
 
     y + h
 }
@@ -641,7 +865,8 @@ fn draw_sign_off_box(
     config: &ReportConfig,
     today: NaiveDate,
 ) {
-    let box_h = 66.0;
+    let is_km = config.is_km;
+    let box_h = 68.0;
     p.fill_rounded_rect(MARGIN_X, y, CONTENT_W, box_h, 6.0, CARD_BG);
     p.stroke_rounded_rect(MARGIN_X, y, CONTENT_W, box_h, 6.0, 0.8, BORDER_LIGHT);
 
@@ -649,12 +874,12 @@ fn draw_sign_off_box(
 
     p.draw_text(
         fonts,
-        "PREPARED BY",
+        if is_km { "រៀបចំដោយ" } else { "PREPARED BY" },
         MARGIN_X + 14.0,
         y + 8.0,
         150.0,
-        7.0,
-        9.0,
+        if is_km { 7.8 } else { 7.0 },
+        10.0,
         true,
         INK_MUTED,
         true,
@@ -663,22 +888,27 @@ fn draw_sign_off_box(
         fonts,
         config.author_name.trim(),
         MARGIN_X + 14.0,
-        y + 20.0,
+        y + 21.0,
         mid_x - MARGIN_X - 28.0,
         10.5,
-        13.5,
+        14.0,
         true,
         INK_DARK,
         true,
     );
+    let date_line = if is_km {
+        format!("កាលបរិច្ឆេទ៖ {}", format_date_localized(today, true))
+    } else {
+        format!("Date: {}", today.format("%d %B %Y"))
+    };
     p.draw_text(
         fonts,
-        &format!("Date: {}", today.format("%d %B %Y")),
+        &date_line,
         MARGIN_X + 14.0,
-        y + 38.0,
-        160.0,
-        7.8,
-        10.0,
+        y + 39.5,
+        180.0,
+        if is_km { 8.2 } else { 7.8 },
+        10.5,
         false,
         INK_MUTED,
         true,
@@ -686,45 +916,58 @@ fn draw_sign_off_box(
 
     p.draw_text(
         fonts,
-        "REVIEWED / APPROVED BY",
+        if is_km {
+            "ត្រួតពិនិត្យ និងអនុម័តដោយ"
+        } else {
+            "REVIEWED / APPROVED BY"
+        },
         mid_x + 14.0,
         y + 8.0,
-        170.0,
-        7.0,
-        9.0,
+        190.0,
+        if is_km { 7.8 } else { 7.0 },
+        10.0,
         true,
         INK_MUTED,
         true,
     );
     p.draw_line(
         mid_x + 14.0,
-        y + 36.0,
+        y + 37.0,
         MARGIN_X + CONTENT_W - 16.0,
-        y + 36.0,
+        y + 37.0,
         0.7,
         (160, 170, 185, 255),
     );
     p.draw_text(
         fonts,
-        "Signature & Date",
+        if is_km {
+            "ហត្ថលេខា និងកាលបរិច្ឆេទ"
+        } else {
+            "Signature & Date"
+        },
         mid_x + 14.0,
-        y + 41.0,
-        130.0,
-        7.5,
-        9.5,
+        y + 42.0,
+        160.0,
+        if is_km { 8.0 } else { 7.5 },
+        10.0,
         false,
         INK_MUTED,
         true,
     );
 
+    let footer_txt = if is_km {
+        format!("បង្កើតដោយកម្មវិធី TickyNote v{VERSION}")
+    } else {
+        format!("Generated by TickyNote v{VERSION}")
+    };
     p.draw_text_centered(
         fonts,
-        &format!("Generated by TickyNote v{VERSION}"),
+        &footer_txt,
         PAGE_W * 0.5,
         PAGE_H - 24.0,
-        220.0,
-        7.2,
-        9.5,
+        240.0,
+        if is_km { 7.8 } else { 7.2 },
+        10.0,
         false,
         INK_MUTED,
     );

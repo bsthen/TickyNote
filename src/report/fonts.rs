@@ -1,12 +1,27 @@
-//! TrueType CIDFont (`Identity-H`) + `ToUnicode` CMap builder for selectable Unicode PDF text.
+//! Embedded Kantumruy Pro & System TrueType CIDFont (`Identity-H`) + OpenType shaping (`rustybuzz`) + `ToUnicode` CMap.
 
 use flate2::{write::ZlibEncoder, Compression};
+use rustybuzz::{Face as RbFace, UnicodeBuffer};
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
     io::Write,
 };
 use ttf_parser::{Face, GlyphId};
+
+const KANTUMRUY_REGULAR: &[u8] = include_bytes!("../../assets/fonts/KantumruyPro-Regular.ttf");
+const KANTUMRUY_BOLD: &[u8] = include_bytes!("../../assets/fonts/KantumruyPro-Bold.ttf");
+
+#[derive(Clone, Debug)]
+pub struct ShapedGlyph {
+    pub font_idx: usize,
+    pub gid: u16,
+    pub w_1000: u32,
+    pub shaped_adv_1000: f32,
+    pub x_off_1000: f32,
+    pub y_off_pt: f32,
+    pub adv_pt: f32,
+}
 
 pub struct PdfFont {
     pub ps_name: String,
@@ -16,15 +31,13 @@ pub struct PdfFont {
     pub descent: i32,
     pub cap_height: i32,
     pub bbox: [i32; 4],
-    /// Maps Unicode `char` -> `Some((glyph_id, advance_width_in_1000_em))`
     glyph_cache: HashMap<char, Option<(u16, u32)>>,
-    /// Tracks all glyphs actually drawn in this PDF so `/W` and `/ToUnicode` stay compact.
-    pub used_glyphs: BTreeMap<u16, (char, u32)>,
+    /// Maps `glyph_id` -> `(unicode_text, hmtx_advance_width_in_1000_em)`
+    pub used_glyphs: BTreeMap<u16, (String, u32)>,
 }
 
 impl PdfFont {
-    fn from_file(path: &str, ps_name: &str) -> Option<Self> {
-        let bytes = fs::read(path).ok()?;
+    fn from_bytes(bytes: Vec<u8>, ps_name: &str) -> Option<Self> {
         let face = Face::parse(&bytes, 0).ok()?;
         let upem = face.units_per_em() as f32;
         if upem <= 0.0 {
@@ -33,7 +46,8 @@ impl PdfFont {
         let scale = 1000.0 / upem;
         let ascent = (face.ascender() as f32 * scale).round() as i32;
         let descent = (face.descender() as f32 * scale).round() as i32;
-        let cap_height = (face.capital_height().unwrap_or(face.ascender()) as f32 * scale).round() as i32;
+        let cap_height =
+            (face.capital_height().unwrap_or(face.ascender()) as f32 * scale).round() as i32;
         let r = face.global_bounding_box();
         let bbox = [
             (r.x_min as f32 * scale).round() as i32,
@@ -55,6 +69,11 @@ impl PdfFont {
         })
     }
 
+    fn from_file(path: &str, ps_name: &str) -> Option<Self> {
+        let bytes = fs::read(path).ok()?;
+        Self::from_bytes(bytes, ps_name)
+    }
+
     pub fn lookup(&mut self, ch: char) -> Option<(u16, u32)> {
         if let Some(cached) = self.glyph_cache.get(&ch) {
             return *cached;
@@ -72,8 +91,10 @@ impl PdfFont {
         res
     }
 
-    pub fn record_glyph(&mut self, ch: char, gid: u16, w_1000: u32) {
-        self.used_glyphs.entry(gid).or_insert((ch, w_1000));
+    pub fn record_glyph_text(&mut self, text: &str, gid: u16, w_1000: u32) {
+        self.used_glyphs
+            .entry(gid)
+            .or_insert_with(|| (text.to_string(), w_1000));
     }
 
     pub fn compressed_ttf(&self) -> Result<Vec<u8>, String> {
@@ -97,23 +118,26 @@ impl PdfFont {
              endcodespacerange\n",
         );
 
-        let entries: Vec<(u16, char)> = self
+        let entries: Vec<(u16, &str)> = self
             .used_glyphs
             .iter()
-            .map(|(gid, (ch, _))| (*gid, *ch))
+            .map(|(gid, (txt, _))| (*gid, txt.as_str()))
             .collect();
 
         for chunk in entries.chunks(100) {
             cmap.push_str(&format!("{} beginbfchar\n", chunk.len()));
-            for (gid, ch) in chunk {
-                let mut utf16 = [0u16; 2];
-                let units = ch.encode_utf16(&mut utf16);
-                let hex_unicode = if units.len() == 1 {
-                    format!("{:04X}", units[0])
-                } else {
-                    format!("{:04X}{:04X}", units[0], units[1])
-                };
-                cmap.push_str(&format!("<{:04X}> <{}>\n", gid, hex_unicode));
+            for (gid, txt) in chunk {
+                let mut hex_unicode = String::new();
+                for ch in txt.chars() {
+                    let mut utf16 = [0u16; 2];
+                    for unit in ch.encode_utf16(&mut utf16) {
+                        hex_unicode.push_str(&format!("{unit:04X}"));
+                    }
+                }
+                if hex_unicode.is_empty() {
+                    hex_unicode.push_str("FFFD");
+                }
+                cmap.push_str(&format!("<{gid:04X}> <{hex_unicode}>\n"));
             }
             cmap.push_str("endbfchar\n");
         }
@@ -138,87 +162,175 @@ pub struct FontBook {
 }
 
 impl FontBook {
-    pub fn load_system() -> Result<Self, String> {
-        let groups: &[(&str, &[&str])] = &[
-            (
-                "TickyNote-Regular",
-                &[
-                    r"C:\Windows\Fonts\segoeui.ttf",
-                    r"C:\Windows\Fonts\arial.ttf",
-                    "/System/Library/Fonts/Supplemental/Arial.ttf",
-                    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-                    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-                ],
-            ),
-            (
-                "TickyNote-Bold",
-                &[
-                    r"C:\Windows\Fonts\segoeuib.ttf",
-                    r"C:\Windows\Fonts\arialbd.ttf",
-                    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-                    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-                    "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
-                ],
-            ),
-            (
-                "TickyNote-Khmer",
-                &[
-                    r"C:\Windows\Fonts\leelawui.ttf",
-                    "/System/Library/Fonts/Supplemental/Khmer MN.ttc",
-                    "/usr/share/fonts/truetype/noto/NotoSansKhmer-Regular.ttf",
-                    "/usr/share/fonts/noto/NotoSansKhmer-Regular.ttf",
-                ],
-            ),
-            (
-                "TickyNote-KhmerBold",
-                &[
-                    r"C:\Windows\Fonts\leeluisl.ttf",
-                    "/usr/share/fonts/truetype/noto/NotoSansKhmer-Bold.ttf",
-                    "/usr/share/fonts/noto/NotoSansKhmer-Bold.ttf",
-                ],
-            ),
-        ];
+    /// Loads embedded `Kantumruy Pro` as primary font when `is_km` is true,
+    /// or as Unicode Khmer fallback when English is active.
+    pub fn load(is_km: bool) -> Result<Self, String> {
+        let mut fonts = Vec::with_capacity(4);
 
-        let mut fonts = Vec::new();
-        for (ps_name, candidates) in groups {
-            for path in *candidates {
-                if let Some(f) = PdfFont::from_file(path, ps_name) {
-                    fonts.push(f);
-                    break;
+        let load_system_latin = |fonts: &mut Vec<PdfFont>| {
+            let latin_groups: &[(&str, &[&str])] = &[
+                (
+                    "TickyNote-Regular",
+                    &[
+                        r"C:\Windows\Fonts\segoeui.ttf",
+                        r"C:\Windows\Fonts\arial.ttf",
+                        "/System/Library/Fonts/Supplemental/Arial.ttf",
+                        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+                    ],
+                ),
+                (
+                    "TickyNote-Bold",
+                    &[
+                        r"C:\Windows\Fonts\segoeuib.ttf",
+                        r"C:\Windows\Fonts\arialbd.ttf",
+                        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+                        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+                    ],
+                ),
+            ];
+            for (ps_name, candidates) in latin_groups {
+                for path in *candidates {
+                    if let Some(f) = PdfFont::from_file(path, ps_name) {
+                        fonts.push(f);
+                        break;
+                    }
                 }
             }
+        };
+
+        let load_kantumruy = |fonts: &mut Vec<PdfFont>| {
+            if let Some(f) = PdfFont::from_bytes(KANTUMRUY_REGULAR.to_vec(), "KantumruyPro-Regular")
+            {
+                fonts.push(f);
+            }
+            if let Some(f) = PdfFont::from_bytes(KANTUMRUY_BOLD.to_vec(), "KantumruyPro-Bold") {
+                fonts.push(f);
+            }
+        };
+
+        if is_km {
+            load_kantumruy(&mut fonts);
+            load_system_latin(&mut fonts);
+        } else {
+            load_system_latin(&mut fonts);
+            load_kantumruy(&mut fonts);
         }
 
         if fonts.is_empty() {
-            return Err("No readable TrueType system fonts found for PDF export.".to_string());
+            return Err("No readable TrueType fonts available for PDF export.".to_string());
         }
         Ok(Self { fonts })
     }
 
-    /// Resolves a character to `(font_idx, glyph_id, advance_pt)` at the given `size_pt`.
-    pub fn resolve_char(&mut self, ch: char, size_pt: f32, bold: bool, record: bool) -> (usize, u16, f32) {
+    fn pick_font_for_char(&mut self, ch: char, bold: bool) -> usize {
         let order: &[usize] = if bold {
             &[1, 3, 0, 2]
         } else {
             &[0, 2, 1, 3]
         };
-
         for &idx in order {
-            if idx < self.fonts.len() {
-                if let Some((gid, w_1000)) = self.fonts[idx].lookup(ch) {
-                    if record {
-                        self.fonts[idx].record_glyph(ch, gid, w_1000);
-                    }
-                    return (idx, gid, (w_1000 as f32 / 1000.0) * size_pt);
+            if idx < self.fonts.len() && self.fonts[idx].lookup(ch).is_some() {
+                return idx;
+            }
+        }
+        if bold && self.fonts.len() > 1 {
+            1
+        } else {
+            0
+        }
+    }
+
+    /// Shapes a text segment with OpenType GSUB/GPOS (`rustybuzz`) so Khmer conjuncts,
+    /// subscripts, and reordered vowels render accurately.
+    pub fn shape_text(
+        &mut self,
+        text: &str,
+        size_pt: f32,
+        bold: bool,
+        record: bool,
+    ) -> Vec<ShapedGlyph> {
+        if text.is_empty() {
+            return Vec::new();
+        }
+
+        // Partition into runs sharing the same font face
+        let mut runs: Vec<(usize, String)> = Vec::new();
+        for ch in text.chars() {
+            if ch.is_control() {
+                continue;
+            }
+            let f_idx = self.pick_font_for_char(ch, bold);
+            if let Some((last_idx, buf)) = runs.last_mut() {
+                if *last_idx == f_idx {
+                    buf.push(ch);
+                } else {
+                    runs.push((f_idx, ch.to_string()));
                 }
+            } else {
+                runs.push((f_idx, ch.to_string()));
             }
         }
 
-        // Fallback to glyph 0 (.notdef) on primary font if character has no glyph
-        let fallback_idx = if bold && self.fonts.len() > 1 { 1 } else { 0 };
-        if record {
-            self.fonts[fallback_idx].record_glyph(ch, 0, 500);
+        let mut out = Vec::new();
+        for (f_idx, run_str) in runs {
+            let upem = self.fonts[f_idx].units_per_em;
+            let shaped = {
+                let Some(rb_face) = RbFace::from_slice(&self.fonts[f_idx].bytes, 0) else {
+                    continue;
+                };
+                let mut buffer = UnicodeBuffer::new();
+                buffer.push_str(&run_str);
+                rustybuzz::shape(&rb_face, &[], buffer)
+            };
+
+            let infos = shaped.glyph_infos();
+            let positions = shaped.glyph_positions();
+
+            for (i, (info, pos)) in infos.iter().zip(positions.iter()).enumerate() {
+                let gid = info.glyph_id as u16;
+                let hmtx_adv = Face::parse(&self.fonts[f_idx].bytes, 0)
+                    .ok()
+                    .and_then(|f| f.glyph_hor_advance(GlyphId(gid)))
+                    .unwrap_or(0) as f32;
+                let w_1000 = ((hmtx_adv / upem) * 1000.0).round() as u32;
+
+                let shaped_adv_1000 = (pos.x_advance as f32 / upem) * 1000.0;
+                let x_off_1000 = (pos.x_offset as f32 / upem) * 1000.0;
+                let y_off_pt = (pos.y_offset as f32 / upem) * size_pt;
+                let adv_pt = (pos.x_advance as f32 / upem) * size_pt;
+
+                if record {
+                    let start_byte = (info.cluster as usize).min(run_str.len());
+                    let end_byte = infos
+                        .get(i + 1)
+                        .map(|next| (next.cluster as usize).min(run_str.len()))
+                        .unwrap_or(run_str.len());
+                    let cluster_txt = if end_byte > start_byte {
+                        &run_str[start_byte..end_byte]
+                    } else {
+                        run_str[start_byte..]
+                            .chars()
+                            .next()
+                            .map(|c| &run_str[start_byte..start_byte + c.len_utf8()])
+                            .unwrap_or("")
+                    };
+                    self.fonts[f_idx].record_glyph_text(cluster_txt, gid, w_1000);
+                }
+
+                out.push(ShapedGlyph {
+                    font_idx: f_idx,
+                    gid,
+                    w_1000,
+                    shaped_adv_1000,
+                    x_off_1000,
+                    y_off_pt,
+                    adv_pt,
+                });
+            }
         }
-        (fallback_idx, 0, 0.5 * size_pt)
+
+        out
     }
 }

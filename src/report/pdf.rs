@@ -1,6 +1,6 @@
 //! True Vector PDF 1.4 page builder & multi-page document serializer (A4: 595.28 × 841.89 pt).
 
-use super::fonts::FontBook;
+use super::fonts::{FontBook, ShapedGlyph};
 use flate2::{write::ZlibEncoder, Compression};
 use std::{fmt::Write as FmtWrite, io::Write as IoWrite};
 
@@ -172,7 +172,6 @@ impl VectorPage {
         self.set_fill_rgba(c);
         let py_c = PAGE_H - cy;
 
-        // Convert top-down clockwise angles to PDF counter-clockwise angles
         let pa0 = -start_angle;
         let pa1 = -end_angle;
 
@@ -217,7 +216,71 @@ impl VectorPage {
         }
     }
 
-    /// Measures or draws selectable Unicode text (`BT ... ET`) with automatic word/character wrapping.
+    fn emit_shaped_line(
+        ops: &mut String,
+        glyphs: &[ShapedGlyph],
+        sx: f32,
+        ly: f32,
+        size: f32,
+        color: Rgb,
+    ) {
+        if glyphs.is_empty() {
+            return;
+        }
+        let baseline_py = PAGE_H - (ly + size * 0.80);
+        let _ = writeln!(
+            ops,
+            "BT {:.4} {:.4} {:.4} rg 1 0 0 1 {:.2} {:.2} Tm",
+            color.0 as f32 / 255.0,
+            color.1 as f32 / 255.0,
+            color.2 as f32 / 255.0,
+            sx,
+            baseline_py
+        );
+
+        let mut cur_font: Option<usize> = None;
+        let mut cur_rise: f32 = 0.0;
+        let mut tj_buf = String::new();
+
+        let flush_tj = |ops: &mut String, buf: &mut String| {
+            if !buf.is_empty() {
+                let _ = writeln!(ops, "[{buf}] TJ");
+                buf.clear();
+            }
+        };
+
+        for g in glyphs {
+            if cur_font != Some(g.font_idx) {
+                flush_tj(ops, &mut tj_buf);
+                cur_font = Some(g.font_idx);
+                let _ = writeln!(ops, "/F{} {size:.2} Tf", g.font_idx);
+            }
+            if (g.y_off_pt - cur_rise).abs() > 0.05 {
+                flush_tj(ops, &mut tj_buf);
+                cur_rise = g.y_off_pt;
+                let _ = writeln!(ops, "{cur_rise:.2} Ts");
+            }
+
+            let adj_before = (-g.x_off_1000).round() as i32;
+            if adj_before != 0 {
+                let _ = write!(tj_buf, "{adj_before} ");
+            }
+            let _ = write!(tj_buf, "<{:04X}> ", g.gid);
+
+            let adj_after = (g.w_1000 as f32 + g.x_off_1000 - g.shaped_adv_1000).round() as i32;
+            if adj_after != 0 {
+                let _ = write!(tj_buf, "{adj_after} ");
+            }
+        }
+
+        flush_tj(ops, &mut tj_buf);
+        if cur_rise.abs() > 0.05 {
+            ops.push_str("0 Ts\n");
+        }
+        ops.push_str("ET\n");
+    }
+
+    /// Measures or draws OpenType-shaped Unicode text (`BT ... ET`) with word-aware wrapping.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_text(
         &mut self,
@@ -232,78 +295,110 @@ impl VectorPage {
         color: Rgb,
         paint: bool,
     ) -> (f32, f32) {
-        let mut cursor_x = 0.0_f32;
+        if text.is_empty() {
+            return (0.0, 0.0);
+        }
+
         let mut cursor_y = 0.0_f32;
         let mut max_line_w = 0.0_f32;
-        let mut line_runs: Vec<(usize, String)> = Vec::new();
-        let mut line_start_x = x;
+        let mut line_count = 0usize;
 
-        let flush_line = |ops: &mut String, runs: &mut Vec<(usize, String)>, sx: f32, ly: f32| {
-            if runs.is_empty() {
-                return;
-            }
-            let baseline_py = PAGE_H - (ly + size * 0.80);
-            let _ = writeln!(
-                ops,
-                "BT {:.4} {:.4} {:.4} rg 1 0 0 1 {:.2} {:.2} Tm",
-                color.0 as f32 / 255.0,
-                color.1 as f32 / 255.0,
-                color.2 as f32 / 255.0,
-                sx,
-                baseline_py
-            );
-            for (f_idx, hex_gids) in runs.drain(..) {
-                let _ = writeln!(ops, "/F{f_idx} {size:.2} Tf <{hex_gids}> Tj");
-            }
-            ops.push_str("ET\n");
-        };
-
-        for ch in text.chars() {
-            if ch == '\n' {
-                if paint {
-                    flush_line(&mut self.ops, &mut line_runs, line_start_x, y + cursor_y);
-                }
-                max_line_w = max_line_w.max(cursor_x);
-                cursor_x = 0.0;
+        for raw_line in text.split('\n') {
+            let clean_line: String = raw_line.chars().filter(|c| !c.is_control()).collect();
+            if clean_line.is_empty() {
                 cursor_y += line_h;
-                line_start_x = x;
-                continue;
-            }
-            if ch.is_control() {
+                line_count += 1;
                 continue;
             }
 
-            let (f_idx, gid, adv) = fonts.resolve_char(ch, size, bold, paint);
-            if cursor_x > 0.0 && cursor_x + adv > max_w {
-                if paint {
-                    flush_line(&mut self.ops, &mut line_runs, line_start_x, y + cursor_y);
+            // Tokenize preserving spaces so Khmer syllables are shaped intact
+            let mut tokens: Vec<String> = Vec::new();
+            let mut cur_tok = String::new();
+            let mut in_space = false;
+            for ch in clean_line.chars() {
+                let is_sp = ch == ' ';
+                if cur_tok.is_empty() {
+                    in_space = is_sp;
+                    cur_tok.push(ch);
+                } else if is_sp == in_space {
+                    cur_tok.push(ch);
+                } else {
+                    tokens.push(std::mem::take(&mut cur_tok));
+                    in_space = is_sp;
+                    cur_tok.push(ch);
                 }
-                max_line_w = max_line_w.max(cursor_x);
-                cursor_x = 0.0;
-                cursor_y += line_h;
-                line_start_x = x;
+            }
+            if !cur_tok.is_empty() {
+                tokens.push(cur_tok);
             }
 
-            if paint {
-                if let Some((last_f, hex)) = line_runs.last_mut() {
-                    if *last_f == f_idx {
-                        let _ = write!(hex, "{gid:04X}");
-                    } else {
-                        line_runs.push((f_idx, format!("{gid:04X}")));
+            let mut line_glyphs: Vec<ShapedGlyph> = Vec::new();
+            let mut line_w = 0.0_f32;
+
+            for tok in tokens {
+                let tok_glyphs = fonts.shape_text(&tok, size, bold, paint);
+                let tok_w: f32 = tok_glyphs.iter().map(|g| g.adv_pt).sum();
+
+                if line_w > 0.0 && line_w + tok_w > max_w {
+                    if paint {
+                        Self::emit_shaped_line(
+                            &mut self.ops,
+                            &line_glyphs,
+                            x,
+                            y + cursor_y,
+                            size,
+                            color,
+                        );
+                    }
+                    max_line_w = max_line_w.max(line_w);
+                    cursor_y += line_h;
+                    line_count += 1;
+                    line_glyphs.clear();
+                    line_w = 0.0;
+
+                    if tok.trim().is_empty() {
+                        continue;
+                    }
+                }
+
+                if tok_w > max_w && line_w == 0.0 {
+                    // Long unbroken token: wrap at glyph cluster boundaries
+                    for g in tok_glyphs {
+                        if line_w > 0.0 && line_w + g.adv_pt > max_w {
+                            if paint {
+                                Self::emit_shaped_line(
+                                    &mut self.ops,
+                                    &line_glyphs,
+                                    x,
+                                    y + cursor_y,
+                                    size,
+                                    color,
+                                );
+                            }
+                            max_line_w = max_line_w.max(line_w);
+                            cursor_y += line_h;
+                            line_count += 1;
+                            line_glyphs.clear();
+                            line_w = 0.0;
+                        }
+                        line_w += g.adv_pt;
+                        line_glyphs.push(g);
                     }
                 } else {
-                    line_runs.push((f_idx, format!("{gid:04X}")));
+                    line_w += tok_w;
+                    line_glyphs.extend(tok_glyphs);
                 }
             }
-            cursor_x += adv;
+
+            if paint && !line_glyphs.is_empty() {
+                Self::emit_shaped_line(&mut self.ops, &line_glyphs, x, y + cursor_y, size, color);
+            }
+            max_line_w = max_line_w.max(line_w);
+            cursor_y += line_h;
+            line_count += 1;
         }
 
-        if paint {
-            flush_line(&mut self.ops, &mut line_runs, line_start_x, y + cursor_y);
-        }
-
-        max_line_w = max_line_w.max(cursor_x);
-        let total_h = if text.is_empty() { 0.0 } else { cursor_y + line_h };
+        let total_h = if line_count == 0 { 0.0 } else { cursor_y };
         (max_line_w, total_h)
     }
 
@@ -373,7 +468,7 @@ pub fn assemble_vector_pdf(
     logo: Option<(&[u8], u32, u32)>,
 ) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(128 * 1024);
-    let mut offsets: Vec<usize> = vec![0]; // 1-based object indexing
+    let mut offsets: Vec<usize> = vec![0];
 
     let reserve_obj = |offsets: &mut Vec<usize>| -> usize {
         let id = offsets.len();
@@ -384,7 +479,6 @@ pub fn assemble_vector_pdf(
     let catalog_id = reserve_obj(&mut offsets);
     let pages_root_id = reserve_obj(&mut offsets);
 
-    // Reserve 5 objects per used font: Type0, CIDFontType2, FontDescriptor, FontFile2, ToUnicode
     struct FontObjIds {
         font_idx: usize,
         type0: usize,
@@ -408,14 +502,12 @@ pub fn assemble_vector_pdf(
         });
     }
 
-    // Optional Logo Image + Alpha SMask
     let logo_objs = if logo.is_some() && pages.iter().any(|p| p.uses_logo) {
         Some((reserve_obj(&mut offsets), reserve_obj(&mut offsets)))
     } else {
         None
     };
 
-    // Reserve 2 objects per page: Page + Content Stream
     let mut page_objs = Vec::with_capacity(pages.len());
     for _ in pages {
         page_objs.push((reserve_obj(&mut offsets), reserve_obj(&mut offsets)));
@@ -457,7 +549,6 @@ pub fn assemble_vector_pdf(
         }
         w_arr.push(']');
 
-        // Type0
         offsets[fo.type0] = out.len();
         out.extend_from_slice(
             format!(
@@ -467,7 +558,6 @@ pub fn assemble_vector_pdf(
             .as_bytes(),
         );
 
-        // CIDFontType2
         offsets[fo.cid] = out.len();
         out.extend_from_slice(
             format!(
@@ -477,7 +567,6 @@ pub fn assemble_vector_pdf(
             .as_bytes(),
         );
 
-        // FontDescriptor
         offsets[fo.desc] = out.len();
         out.extend_from_slice(
             format!(
@@ -487,7 +576,6 @@ pub fn assemble_vector_pdf(
             .as_bytes(),
         );
 
-        // FontFile2 stream
         offsets[fo.file2] = out.len();
         out.extend_from_slice(
             format!(
@@ -501,7 +589,6 @@ pub fn assemble_vector_pdf(
         out.extend_from_slice(&comp_ttf);
         out.extend_from_slice(b"\nendstream\nendobj\n");
 
-        // ToUnicode stream
         offsets[fo.tounicode] = out.len();
         out.extend_from_slice(
             format!(

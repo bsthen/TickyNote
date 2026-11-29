@@ -1,6 +1,13 @@
-import { Palette, LineEdit, ScrollView, ComboBox } from "std-widgets.slint";
-import { Theme, TaskItem, DateTabItem } from "theme.slint";
-import { VectorIcon, EnterpriseButton } from "widgets.slint";
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme, TaskItem, DateTabItem, CalendarDayItem, TooltipState } from "theme.slint";
+import { I18n } from "i18n.slint";
+import {
+    VectorIcon,
+    RadixButton,
+    RadixInput,
+    RadixSelectTrigger,
+    RadixSelectMenu,
+} from "widgets.slint";
 import { TaskRowItem } from "task_card.slint";
 import { WorkspaceSidebar } from "sidebar.slint";
 import {
@@ -11,23 +18,33 @@ import {
     PdfExportModal,
 } from "modals.slint";
 
-export { Theme, TaskItem, DateTabItem }
+import "../assets/fonts/KantumruyPro-Regular.ttf";
+import "../assets/fonts/KantumruyPro-Medium.ttf";
+import "../assets/fonts/KantumruyPro-SemiBold.ttf";
+import "../assets/fonts/KantumruyPro-Bold.ttf";
+
+export { Theme, I18n, TooltipState, TaskItem, DateTabItem, CalendarDayItem }
 
 export component AppWindow inherits Window {
     title: "TickyNote";
+    default-font-family: "Kantumruy Pro";
     icon: @image-url("../assets/logo.png");
     preferred-width: 400px;
     preferred-height: 580px;
     min-width: 370px;
     min-height: 460px;
 
-    // Theme & Responsive Scaling Properties
+    // Theme, Language & Responsive Scaling Properties
     in-out property <bool> dark-mode <=> Theme.dark-mode;
+    in-out property <bool> is-khmer <=> I18n.is-km;
     in-out property <bool> pinned: false;
     in-out property <float> base-ui-scale <=> Theme.base-ui-scale;
 
     out property <float> current-scale: Theme.scale;
     out property <bool> current-wide: Theme.is-wide;
+
+    property <bool> header-menu-open: false;
+    property <bool> new-status-open: false;
 
     background: Theme.bg-color;
 
@@ -49,7 +66,7 @@ export component AppWindow inherits Window {
     in-out property <int> normal-low-count: 0;
     in-out property <int> on-hold-count: 0;
     in-out property <int> overdue-count: 0;
-    in-out property <string> version-text: "v0.1.6";
+    in-out property <string> version-text: "v0.1.7";
 
     // Filter, Date Tabs & Drag-and-Drop State
     in-out property <int> filter-index: 0;
@@ -65,7 +82,6 @@ export component AppWindow inherits Window {
     in-out property <string> new-emoji: "";
     in-out property <int> new-status-index: 0;
     in-out property <string> new-date-label: "Today";
-    in-out property <string> new-date-buf: "";
 
     // Notification Banner
     in-out property <bool> notice-visible: false;
@@ -77,13 +93,18 @@ export component AppWindow inherits Window {
     in-out property <string> edit-emoji: "";
     in-out property <string> edit-text: "";
     in-out property <int> edit-status-index: 0;
-    in-out property <string> edit-date-buf: "";
+    in-out property <string> edit-date-label: "Today";
 
-    // Emoji & Date Popups
+    // Emoji & Calendar Date Pickers
     in-out property <[[string]]> emoji-rows: [];
     in-out property <bool> emoji-picker-open: false;
     in-out property <bool> emoji-picker-for-edit: false;
+
     in-out property <bool> date-picker-open: false;
+    in-out property <bool> date-picker-for-edit: false;
+    in-out property <string> picker-date-buf: "";
+    in-out property <string> calendar-month-label: "";
+    in-out property <[CalendarDayItem]> calendar-days: [];
 
     // Import Confirm Modal
     in-out property <bool> import-modal-open: false;
@@ -98,6 +119,7 @@ export component AppWindow inherits Window {
     in-out property <int> pdf-scope-index: 0;
 
     // Callbacks
+    callback toggle-language();
     callback toggle-theme();
     callback toggle-pin();
     callback add-task();
@@ -112,12 +134,12 @@ export component AppWindow inherits Window {
     callback select-filter(int);
     callback clear-completed();
     callback select-emoji(string);
-    callback step-new-date(int);
-    callback apply-new-date-buf(string);
-    callback set-new-date-preset(int);
-    callback step-edit-date(int);
-    callback apply-edit-date-buf(string);
-    callback set-edit-date-preset(int);
+    callback open-date-picker(bool);
+    callback step-calendar-month(int);
+    callback select-calendar-day(string);
+    callback step-picker-date(int);
+    callback apply-picker-date-buf(string);
+    callback set-picker-date-preset(int);
     callback export-json();
     callback import-json();
     callback confirm-import-merge();
@@ -140,501 +162,780 @@ export component AppWindow inherits Window {
         triggered => { root.tick-notice(); }
     }
 
-    HorizontalLayout {
+    // Root FocusScope for Web-Style Keyboard Esc Dismissal
+    FocusScope {
         x: 0px;
         y: 0px;
         width: root.width;
         height: root.height;
-        padding: (Theme.is-wide ? 16px : 12px) * Theme.scale;
-        spacing: 16px * Theme.scale;
 
-        // ───────────────────── Left / Main Task Workspace ─────────────────────
-        VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 8px * Theme.scale;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                TooltipState.visible = false;
+                if (root.header-menu-open) { root.header-menu-open = false; return accept; }
+                if (root.new-status-open) { root.new-status-open = false; return accept; }
+                if (root.emoji-picker-open) { root.emoji-picker-open = false; return accept; }
+                if (root.date-picker-open) { root.date-picker-open = false; return accept; }
+                if (root.edit-open) { root.cancel-edit(); return accept; }
+                if (root.import-modal-open) { root.cancel-import(); return accept; }
+                if (root.pdf-modal-open) { root.cancel-pdf-modal(); return accept; }
+            }
+            return reject;
+        }
 
-            // Enterprise Header Bar (Vector Icons Only)
-            HorizontalLayout {
+        HorizontalLayout {
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: root.height;
+            padding: (Theme.is-wide ? 16px : 12px) * Theme.scale;
+            spacing: 16px * Theme.scale;
+
+            // ───────────────────── Left / Main Task Workspace ─────────────────────
+            VerticalLayout {
+                horizontal-stretch: 1;
                 spacing: 8px * Theme.scale;
 
+                // Clean Header Bar (Date + Pin + More Menu ⋯)
                 HorizontalLayout {
-                    horizontal-stretch: 1;
                     spacing: 8px * Theme.scale;
-                    Image {
-                        source: @image-url("../assets/logo.png");
-                        width: 20px * Theme.scale;
-                        height: 20px * Theme.scale;
-                        image-fit: ImageFit.contain;
-                    }
-                    Text {
+
+                    HorizontalLayout {
                         horizontal-stretch: 1;
-                        text: root.heading-date;
-                        font-size: (Theme.is-wide ? 18px : 15.5px) * Theme.scale;
-                        font-weight: 700;
-                        color: Theme.text-color;
-                        vertical-alignment: center;
-                        overflow: TextOverflow.elide;
-                    }
-                }
-
-                HorizontalLayout {
-                    spacing: 4px * Theme.scale;
-
-                    // Theme toggle (Sun / Moon vector)
-                    Rectangle {
-                        width: 28px * Theme.scale;
-                        height: 28px * Theme.scale;
-                        border-radius: 7px;
-                        background: th-ta.has-hover ? Theme.card-hover : Theme.card-color;
-                        border-width: 1px;
-                        border-color: Theme.border-color;
+                        spacing: 8px * Theme.scale;
                         VerticalLayout {
                             alignment: center;
-                            HorizontalLayout {
-                                alignment: center;
-                                VectorIcon {
-                                    commands: Theme.dark-mode ? Theme.ic-sun : Theme.ic-moon;
-                                    stroke-color: Theme.text-color;
-                                    icon-size: 14px * Theme.scale;
+                            Rectangle {
+                                width: 26px * Theme.scale;
+                                height: 26px * Theme.scale;
+                                border-radius: Theme.radius-md;
+                                background: Theme.muted-bg;
+                                border-width: 1px;
+                                border-color: Theme.border-color;
+                                VerticalLayout {
+                                    alignment: center;
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        VectorIcon {
+                                            commands: Theme.ic-calendar;
+                                            stroke-color: Theme.text-color;
+                                            icon-size: 13.5px * Theme.scale;
+                                            stroke-w: 1.9px;
+                                        }
+                                    }
                                 }
                             }
                         }
-                        th-ta := TouchArea {
-                            mouse-cursor: MouseCursor.pointer;
-                            clicked => { root.toggle-theme(); }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.heading-date;
+                            font-size: (Theme.is-wide ? 17px : 15px) * Theme.scale;
+                            font-weight: 600;
+                            color: Theme.text-color;
+                            vertical-alignment: center;
+                            overflow: TextOverflow.elide;
                         }
                     }
 
-                    // Pin on top (Vector Pin)
-                    Rectangle {
-                        width: 28px * Theme.scale;
-                        height: 28px * Theme.scale;
-                        border-radius: 7px;
-                        background: root.pinned ? Theme.accent-color.transparentize(0.80) : (pin-ta.has-hover ? Theme.card-hover : Theme.card-color);
-                        border-width: 1px;
-                        border-color: root.pinned ? Theme.accent-color : Theme.border-color;
-                        VerticalLayout {
-                            alignment: center;
-                            HorizontalLayout {
-                                alignment: center;
-                                VectorIcon {
-                                    commands: Theme.ic-pin;
-                                    stroke-color: root.pinned ? Theme.accent-color : Theme.dim-color;
-                                    icon-size: 14px * Theme.scale;
-                                }
-                            }
-                        }
-                        pin-ta := TouchArea {
-                            mouse-cursor: MouseCursor.pointer;
-                            clicked => { root.toggle-pin(); }
-                        }
-                    }
+                    HorizontalLayout {
+                        horizontal-stretch: 0;
+                        spacing: 4px * Theme.scale;
 
-                    // KPI PDF Report (Compact mode button)
-                    if !Theme.is-wide : Rectangle {
-                        width: 54px * Theme.scale;
-                        height: 28px * Theme.scale;
-                        border-radius: 7px;
-                        background: root.total-count == 0
-                            ? Theme.accent-color.transparentize(0.6)
-                            : (pdf-ta.has-hover ? Theme.accent-color.darker(0.08) : Theme.accent-color);
-
-                        HorizontalLayout {
-                            padding-left: 7px * Theme.scale;
-                            padding-right: 7px * Theme.scale;
-                            spacing: 4px * Theme.scale;
-                            alignment: center;
+                        // Pin on top (Vector Pin)
+                        Rectangle {
+                            width: 28px * Theme.scale;
+                            height: 28px * Theme.scale;
+                            border-radius: Theme.radius-md;
+                            background: root.pinned ? Theme.muted-bg : (pin-ta.has-hover ? Theme.card-hover : Theme.card-color);
+                            border-width: 1px;
+                            border-color: root.pinned ? Theme.focus-ring : (pin-ta.has-hover ? Theme.border-strong : Theme.border-color);
                             VerticalLayout {
                                 alignment: center;
-                                VectorIcon {
-                                    commands: Theme.ic-chart;
-                                    stroke-color: Theme.accent-text;
-                                    icon-size: 12px * Theme.scale;
-                                    stroke-w: 2.1px;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    VectorIcon {
+                                        commands: Theme.ic-pin;
+                                        stroke-color: root.pinned ? Theme.text-color : Theme.dim-color;
+                                        icon-size: 14px * Theme.scale;
+                                    }
                                 }
                             }
-                            Text {
-                                text: "PDF";
-                                font-size: 10.5px * Theme.scale;
-                                font-weight: 700;
-                                color: Theme.accent-text;
-                                vertical-alignment: center;
+                            pin-ta := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => {
+                                    root.header-menu-open = false;
+                                    root.toggle-pin();
+                                }
                             }
                         }
 
-                        pdf-ta := TouchArea {
-                            mouse-cursor: root.total-count > 0 ? MouseCursor.pointer : MouseCursor.not-allowed;
-                            clicked => {
-                                if (root.total-count > 0) { root.open-pdf-modal(); }
-                            }
-                        }
-                    }
+                        // More Actions Menu Trigger (⋯)
+                        Rectangle {
+                            width: 28px * Theme.scale;
+                            height: 28px * Theme.scale;
+                            border-radius: Theme.radius-md;
+                            background: (more-ta.has-hover || root.header-menu-open) ? Theme.card-hover : Theme.card-color;
+                            border-width: 1px;
+                            border-color: root.header-menu-open ? Theme.focus-ring : (more-ta.has-hover ? Theme.border-strong : Theme.border-color);
 
-                    // Export JSON (Vector Upload)
-                    if !Theme.is-wide : Rectangle {
-                        width: 28px * Theme.scale;
-                        height: 28px * Theme.scale;
-                        border-radius: 7px;
-                        background: exj-ta.has-hover ? Theme.card-hover : Theme.card-color;
-                        border-width: 1px;
-                        border-color: Theme.border-color;
-                        VerticalLayout {
-                            alignment: center;
-                            HorizontalLayout {
+                            VerticalLayout {
                                 alignment: center;
-                                VectorIcon {
-                                    commands: Theme.ic-export;
-                                    stroke-color: root.total-count > 0 ? Theme.text-color : Theme.dim-color;
-                                    icon-size: 13.5px * Theme.scale;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 2.5px * Theme.scale;
+                                    for d in [0, 1, 2] : Rectangle {
+                                        width: 3px * Theme.scale;
+                                        height: 3px * Theme.scale;
+                                        border-radius: 1.5px;
+                                        background: Theme.text-color;
+                                    }
                                 }
                             }
-                        }
-                        exj-ta := TouchArea {
-                            mouse-cursor: root.total-count > 0 ? MouseCursor.pointer : MouseCursor.not-allowed;
-                            clicked => {
-                                if (root.total-count > 0) { root.export-json(); }
-                            }
-                        }
-                    }
 
-                    // Import JSON (Vector Download)
-                    if !Theme.is-wide : Rectangle {
-                        width: 28px * Theme.scale;
-                        height: 28px * Theme.scale;
-                        border-radius: 7px;
-                        background: imj-ta.has-hover ? Theme.card-hover : Theme.card-color;
-                        border-width: 1px;
-                        border-color: Theme.border-color;
-                        VerticalLayout {
-                            alignment: center;
-                            HorizontalLayout {
-                                alignment: center;
-                                VectorIcon {
-                                    commands: Theme.ic-import;
-                                    stroke-color: Theme.text-color;
-                                    icon-size: 13.5px * Theme.scale;
+                            more-ta := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => {
+                                    TooltipState.visible = false;
+                                    root.new-status-open = false;
+                                    root.header-menu-open = !root.header-menu-open;
                                 }
                             }
-                        }
-                        imj-ta := TouchArea {
-                            mouse-cursor: MouseCursor.pointer;
-                            clicked => { root.import-json(); }
                         }
                     }
                 }
-            }
 
-            // Progress Bar + Done Count
-            HorizontalLayout {
-                spacing: 10px * Theme.scale;
-                Rectangle {
-                    horizontal-stretch: 1;
-                    height: 6px * Theme.scale;
-                    border-radius: 3px;
-                    background: Theme.border-color;
+                // Monochrome Progress Bar + Done Count
+                HorizontalLayout {
+                    spacing: 10px * Theme.scale;
                     Rectangle {
-                        x: 0px;
-                        y: 0px;
-                        height: parent.height;
-                        width: parent.width * Math.clamp(root.progress-ratio, 0.0, 1.0);
-                        border-radius: 3px;
-                        background: Theme.accent-color;
-                    }
-                }
-                Text {
-                    text: root.done-summary;
-                    font-size: 11.5px * Theme.scale;
-                    font-weight: 600;
-                    color: Theme.dim-color;
-                    vertical-alignment: center;
-                }
-            }
-
-            // Dynamic Date Tabs (Only dates with tasks)
-            if root.date-tabs.length > 0 : ScrollView {
-                height: 30px * Theme.scale;
-                HorizontalLayout {
-                    alignment: start;
-                    spacing: 6px * Theme.scale;
-                    for tab in root.date-tabs : Rectangle {
-                        height: 25px * Theme.scale;
-                        border-radius: 8px;
-                        background: tab.selected ? Theme.accent-color : (tab-ta.has-hover ? Theme.card-hover : Theme.card-color);
-                        border-width: tab.selected ? 0px : 1px;
-                        border-color: Theme.border-color;
-
-                        HorizontalLayout {
-                            padding-left: 10px * Theme.scale;
-                            padding-right: 10px * Theme.scale;
-                            Text {
-                                text: tab.label;
-                                font-size: 11.5px * Theme.scale;
-                                font-weight: tab.selected ? 700 : 500;
-                                color: tab.selected ? Theme.accent-text : (tab.is-future ? Theme.dim-color : Theme.text-color);
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        tab-ta := TouchArea {
-                            mouse-cursor: MouseCursor.pointer;
-                            clicked => { root.select-date-tab(tab.key); }
-                        }
-                    }
-                }
-            }
-
-            // Status Notification Banner
-            if root.notice-visible : Rectangle {
-                border-radius: 8px;
-                background: root.notice-is-error ? Theme.danger-color.transparentize(0.84) : Theme.success-color.transparentize(0.84);
-                border-width: 1px;
-                border-color: root.notice-is-error ? Theme.danger-color : Theme.success-color;
-
-                HorizontalLayout {
-                    padding: 8px * Theme.scale;
-                    spacing: 8px;
-                    Text {
                         horizontal-stretch: 1;
-                        text: root.notice-text;
-                        font-size: 12px * Theme.scale;
-                        color: Theme.text-color;
-                        wrap: TextWrap.word-wrap;
+                        height: 5px * Theme.scale;
+                        border-radius: 2.5px;
+                        background: Theme.muted-bg;
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            height: parent.height;
+                            width: parent.width * Math.clamp(root.progress-ratio, 0.0, 1.0);
+                            border-radius: 2.5px;
+                            background: Theme.accent-color;
+                        }
+                    }
+                    Text {
+                        text: root.done-summary;
+                        font-size: 11px * Theme.scale;
+                        font-weight: 500;
+                        color: Theme.dim-color;
                         vertical-alignment: center;
                     }
+                }
+
+                // Dynamic Date Tabs
+                if root.date-tabs.length > 0 : ScrollView {
+                    height: 30px * Theme.scale;
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 5px * Theme.scale;
+                        for tab in root.date-tabs : Rectangle {
+                            height: 25px * Theme.scale;
+                            border-radius: Theme.radius-md;
+                            background: tab.selected ? Theme.accent-color : (tab-ta.has-hover ? Theme.card-hover : Theme.card-color);
+                            border-width: tab.selected ? 0px : 1px;
+                            border-color: tab-ta.has-hover ? Theme.border-strong : Theme.border-color;
+
+                            HorizontalLayout {
+                                padding-left: 10px * Theme.scale;
+                                padding-right: 10px * Theme.scale;
+                                Text {
+                                    text: tab.label;
+                                    font-size: 11.5px * Theme.scale;
+                                    font-weight: tab.selected ? 600 : 400;
+                                    color: tab.selected ? Theme.accent-text : (tab.is-future ? Theme.dim-color : Theme.text-color);
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            tab-ta := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { root.select-date-tab(tab.key); }
+                            }
+                        }
+                    }
+                }
+
+                // Status Notification Banner
+                if root.notice-visible : Rectangle {
+                    border-radius: Theme.radius-lg;
+                    background: root.notice-is-error ? Theme.danger-color.transparentize(0.88) : Theme.success-color.transparentize(0.88);
+                    border-width: 1px;
+                    border-color: root.notice-is-error ? Theme.danger-color.transparentize(0.45) : Theme.success-color.transparentize(0.45);
+
+                    HorizontalLayout {
+                        padding: 8px * Theme.scale;
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.notice-text;
+                            font-size: 12px * Theme.scale;
+                            color: Theme.text-color;
+                            wrap: TextWrap.word-wrap;
+                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            width: 20px * Theme.scale;
+                            height: 20px * Theme.scale;
+                            VerticalLayout {
+                                alignment: center;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    VectorIcon {
+                                        commands: Theme.ic-close;
+                                        stroke-color: Theme.dim-color;
+                                        icon-size: 13px * Theme.scale;
+                                    }
+                                }
+                            }
+                            TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { root.dismiss-notice(); }
+                            }
+                        }
+                    }
+                }
+
+                // Task List ScrollView
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        width: parent.visible-width;
+                        alignment: start;
+                        spacing: 7px * Theme.scale;
+                        padding-right: 4px;
+
+                        if root.tasks.length == 0 : Rectangle {
+                            width: parent.width;
+                            height: 140px * Theme.scale;
+                            Text {
+                                text: root.total-count == 0 ? I18n.empty-no-tasks : I18n.empty-filtered;
+                                font-size: 13px * Theme.scale;
+                                color: Theme.dim-color;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        for task[idx] in root.tasks : TaskRowItem {
+                            width: parent.width - 4px;
+                            task: task;
+                            idx: idx;
+                            total-tasks: root.tasks.length;
+                            can-reorder: root.can-reorder;
+                            dragging-index <=> root.dragging-index;
+                            drop-slot <=> root.drop-slot;
+                            drag-dy <=> root.drag-dy;
+
+                            toggle-task(id) => { root.toggle-task(id); }
+                            delete-task(id) => { root.delete-task(id); }
+                            open-edit(id) => { root.open-edit(id); }
+                            update-drag-slot(from, dy) => { root.update-drag-slot(from, dy); }
+                            commit-drag(from, to) => { root.commit-drag(from, to); }
+                        }
+                    }
+                }
+
+                // Clear Completed + Compact Radix Filter Row
+                HorizontalLayout {
+                    alignment: space-between;
                     Rectangle {
-                        width: 20px * Theme.scale;
-                        height: 20px * Theme.scale;
-                        VerticalLayout {
+                        height: 22px * Theme.scale;
+                        Text {
+                            text: I18n.clear-completed + " (" + root.done-count + ")";
+                            font-size: 11.5px * Theme.scale;
+                            color: root.done-count > 0 && clr-ta.has-hover ? Theme.text-color : Theme.dim-color;
+                            vertical-alignment: center;
+                        }
+                        clr-ta := TouchArea {
+                            mouse-cursor: root.done-count > 0 ? MouseCursor.pointer : MouseCursor.default;
+                            clicked => {
+                                if (root.done-count > 0) { root.clear-completed(); }
+                            }
+                        }
+                    }
+
+                    if !Theme.is-wide : HorizontalLayout {
+                        spacing: 4px;
+                        for lbl[fidx] in I18n.filter-labels : Rectangle {
+                            height: 22px * Theme.scale;
+                            border-radius: Theme.radius-sm;
+                            background: root.filter-index == fidx ? Theme.muted-bg : transparent;
+                            border-width: root.filter-index == fidx ? 1px : 0px;
+                            border-color: Theme.border-strong;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                Text {
+                                    text: lbl;
+                                    font-size: 11px * Theme.scale;
+                                    font-weight: root.filter-index == fidx ? 600 : 400;
+                                    color: root.filter-index == fidx ? Theme.text-color : Theme.dim-color;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { root.select-filter(fidx); }
+                            }
+                        }
+                    }
+                }
+
+                // New Task Controls: Emoji Tag · Radix Select Status · Calendar Date Trigger
+                HorizontalLayout {
+                    spacing: 6px * Theme.scale;
+
+                    Rectangle {
+                        width: 36px * Theme.scale;
+                        height: 31px * Theme.scale;
+                        border-radius: Theme.radius-md;
+                        background: em-btn-ta.has-hover ? Theme.card-hover : Theme.card-color;
+                        border-width: 1px;
+                        border-color: em-btn-ta.has-hover ? Theme.border-strong : Theme.border-color;
+
+                        if root.new-emoji == "" : VerticalLayout {
                             alignment: center;
                             HorizontalLayout {
                                 alignment: center;
                                 VectorIcon {
-                                    commands: Theme.ic-close;
+                                    commands: Theme.ic-smile;
                                     stroke-color: Theme.dim-color;
-                                    icon-size: 13px * Theme.scale;
+                                    icon-size: 15px * Theme.scale;
                                 }
                             }
                         }
-                        TouchArea {
-                            mouse-cursor: MouseCursor.pointer;
-                            clicked => { root.dismiss-notice(); }
-                        }
-                    }
-                }
-            }
-
-            // Task List ScrollView
-            ScrollView {
-                vertical-stretch: 1;
-                VerticalLayout {
-                    width: parent.visible-width;
-                    alignment: start;
-                    spacing: 7px * Theme.scale;
-                    padding-right: 4px;
-
-                    if root.tasks.length == 0 : Rectangle {
-                        width: parent.width;
-                        height: 140px * Theme.scale;
-                        Text {
-                            text: root.total-count == 0 ? "No tasks recorded yet.\nAdd a task below to get started." : "No tasks match the current filter.";
-                            font-size: 13px * Theme.scale;
-                            color: Theme.dim-color;
+                        if root.new-emoji != "" : Text {
+                            text: root.new-emoji;
+                            font-size: 15px * Theme.scale;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                         }
-                    }
 
-                    for task[idx] in root.tasks : TaskRowItem {
-                        width: parent.width - 4px;
-                        task: task;
-                        idx: idx;
-                        total-tasks: root.tasks.length;
-                        can-reorder: root.can-reorder;
-                        dragging-index <=> root.dragging-index;
-                        drop-slot <=> root.drop-slot;
-                        drag-dy <=> root.drag-dy;
-
-                        toggle-task(id) => { root.toggle-task(id); }
-                        delete-task(id) => { root.delete-task(id); }
-                        open-edit(id) => { root.open-edit(id); }
-                        update-drag-slot(from, dy) => { root.update-drag-slot(from, dy); }
-                        commit-drag(from, to) => { root.commit-drag(from, to); }
-                    }
-                }
-            }
-
-            // Clear Completed + Compact Filter Row
-            HorizontalLayout {
-                alignment: space-between;
-                Rectangle {
-                    height: 22px * Theme.scale;
-                    Text {
-                        text: "Clear completed (" + root.done-count + ")";
-                        font-size: 11.5px * Theme.scale;
-                        color: root.done-count > 0 && clr-ta.has-hover ? Theme.text-color : Theme.dim-color;
-                        vertical-alignment: center;
-                    }
-                    clr-ta := TouchArea {
-                        mouse-cursor: root.done-count > 0 ? MouseCursor.pointer : MouseCursor.default;
-                        clicked => {
-                            if (root.done-count > 0) { root.clear-completed(); }
-                        }
-                    }
-                }
-
-                if !Theme.is-wide : HorizontalLayout {
-                    spacing: 4px;
-                    for lbl[fidx] in ["All", "Active", "Done"] : Rectangle {
-                        height: 22px * Theme.scale;
-                        border-radius: 6px;
-                        background: root.filter-index == fidx ? Theme.accent-color.transparentize(0.80) : transparent;
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 8px;
-                            Text {
-                                text: lbl;
-                                font-size: 11.5px * Theme.scale;
-                                font-weight: root.filter-index == fidx ? 700 : 400;
-                                color: root.filter-index == fidx ? Theme.accent-color : Theme.dim-color;
-                                vertical-alignment: center;
-                            }
-                        }
-                        TouchArea {
+                        em-btn-ta := TouchArea {
                             mouse-cursor: MouseCursor.pointer;
-                            clicked => { root.select-filter(fidx); }
+                            clicked => {
+                                root.header-menu-open = false;
+                                root.new-status-open = false;
+                                root.emoji-picker-for-edit = false;
+                                root.emoji-picker-open = !root.emoji-picker-open;
+                                root.date-picker-open = false;
+                            }
+                        }
+                    }
+
+                    RadixSelectTrigger {
+                        horizontal-stretch: 1;
+                        options: I18n.status-options;
+                        current-index: root.new-status-index;
+                        open: root.new-status-open;
+                        clicked => {
+                            root.header-menu-open = false;
+                            root.new-status-open = !root.new-status-open;
+                            root.date-picker-open = false;
+                            root.emoji-picker-open = false;
+                        }
+                    }
+
+                    RadixButton {
+                        label: root.new-date-label;
+                        icon-commands: Theme.ic-calendar;
+                        clicked => {
+                            root.header-menu-open = false;
+                            root.new-status-open = false;
+                            root.emoji-picker-open = false;
+                            root.open-date-picker(false);
+                        }
+                    }
+                }
+
+                // New Task Input + Monochrome Primary Add Button
+                HorizontalLayout {
+                    spacing: 6px * Theme.scale;
+                    RadixInput {
+                        horizontal-stretch: 1;
+                        text <=> root.new-text;
+                        placeholder-text: I18n.add-task-placeholder;
+                        font-size: 13.5px * Theme.scale;
+                        accepted => { root.add-task(); }
+                    }
+                    Rectangle {
+                        width: 38px * Theme.scale;
+                        height: 32px * Theme.scale;
+                        border-radius: Theme.radius-md;
+                        background: add-ta.has-hover ? Theme.accent-hover : Theme.accent-color;
+                        VerticalLayout {
+                            alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                VectorIcon {
+                                    commands: Theme.ic-plus;
+                                    stroke-color: Theme.accent-text;
+                                    icon-size: 16px * Theme.scale;
+                                    stroke-w: 2.3px;
+                                }
+                            }
+                        }
+                        add-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.add-task(); }
                         }
                     }
                 }
             }
 
-            // New Task Controls: Task Emoji Tag · Status · Date
-            HorizontalLayout {
-                spacing: 6px * Theme.scale;
+            // ───────────────────── Right Enterprise Analytics Sidebar ─────────────────────
+            if Theme.is-wide : WorkspaceSidebar {
+                version-text: root.version-text;
+                progress-ratio: root.progress-ratio;
+                on-time-rate-text: root.on-time-rate-text;
+                total-count: root.total-count;
+                active-count: root.active-count;
+                done-count: root.done-count;
+                completed-today-count: root.completed-today-count;
+                urgent-high-count: root.urgent-high-count;
+                in-progress-count: root.in-progress-count;
+                normal-low-count: root.normal-low-count;
+                on-hold-count: root.on-hold-count;
+                overdue-count: root.overdue-count;
+                filter-index: root.filter-index;
 
+                select-filter(fidx) => { root.select-filter(fidx); }
+                open-pdf-modal() => { root.open-pdf-modal(); }
+                export-json() => { root.export-json(); }
+                import-json() => { root.import-json(); }
+            }
+        }
+    }
+
+    // ───────────────────── Compact Floating Radix Tooltip ─────────────────────
+    if TooltipState.visible && (TooltipState.title != "" || TooltipState.subtitle != "") : tip := Rectangle {
+        property <length> pad: (Theme.is-wide ? 16px : 12px) * Theme.scale;
+        property <length> max-tip-w: Math.min(root.width - 28px * Theme.scale, 275px * Theme.scale);
+        property <length> preferred-y: TooltipState.anchor-y - self.height - 5px * Theme.scale;
+
+        width: Math.min(tip-col.preferred-width, self.max-tip-w);
+        height: self.preferred-height;
+        x: Math.clamp(
+            TooltipState.anchor-x + 12px * Theme.scale,
+            pad,
+            Math.max(pad, root.width - self.width - pad)
+        );
+        y: preferred-y >= 42px * Theme.scale
+            ? preferred-y
+            : (TooltipState.anchor-y + TooltipState.anchor-h + 5px * Theme.scale);
+
+        border-radius: Theme.radius-md;
+        background: Theme.card-color;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+
+        tip-col := VerticalLayout {
+            padding-left: 9px * Theme.scale;
+            padding-right: 9px * Theme.scale;
+            padding-top: 5px * Theme.scale;
+            padding-bottom: 5px * Theme.scale;
+            spacing: 4px * Theme.scale;
+
+            if TooltipState.title != "" : Text {
+                text: TooltipState.title;
+                font-size: 11.5px * Theme.scale;
+                font-weight: 500;
+                color: Theme.text-color;
+                wrap: TextWrap.word-wrap;
+            }
+
+            if TooltipState.title != "" && TooltipState.subtitle != "" : Rectangle {
+                height: 1px;
+                background: Theme.border-color;
+            }
+
+            if TooltipState.subtitle != "" : HorizontalLayout {
+                spacing: 5px * Theme.scale;
+                VerticalLayout {
+                    alignment: center;
+                    VectorIcon {
+                        commands: Theme.ic-lock;
+                        stroke-color: Theme.dim-color;
+                        icon-size: 11px * Theme.scale;
+                        stroke-w: 1.9px;
+                    }
+                }
+                Text {
+                    text: TooltipState.subtitle;
+                    font-size: 11px * Theme.scale;
+                    font-weight: 500;
+                    color: Theme.dim-color;
+                    wrap: TextWrap.word-wrap;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // ───────────────────── Compact Header More Dropdown Menu (⋯) ─────────────────────
+    if root.header-menu-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: transparent;
+
+        TouchArea {
+            clicked => { root.header-menu-open = false; }
+        }
+
+        Rectangle {
+            property <length> pad: (Theme.is-wide ? 16px : 12px) * Theme.scale;
+            property <length> sidebar-offset: Theme.is-wide ? (315px * Theme.scale + 16px * Theme.scale) : 0px;
+
+            width: 184px * Theme.scale;
+            height: self.preferred-height;
+            x: Math.max(pad, root.width - pad - sidebar-offset - self.width);
+            y: pad + 32px * Theme.scale;
+            border-radius: Theme.radius-lg;
+            background: Theme.card-color;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            clip: true;
+
+            VerticalLayout {
+                padding: 4px * Theme.scale;
+                spacing: 2px * Theme.scale;
+
+                // 1. Language Switcher
                 Rectangle {
-                    width: 36px * Theme.scale;
-                    height: 30px * Theme.scale;
-                    border-radius: 7px;
-                    background: em-btn-ta.has-hover ? Theme.card-hover : Theme.card-color;
-                    border-width: 1px;
-                    border-color: Theme.border-color;
-
-                    if root.new-emoji == "" : VerticalLayout {
-                        alignment: center;
-                        HorizontalLayout {
+                    height: 27px * Theme.scale;
+                    border-radius: Theme.radius-sm;
+                    background: m-lang.has-hover ? Theme.muted-bg : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px * Theme.scale;
+                        padding-right: 8px * Theme.scale;
+                        spacing: 7px * Theme.scale;
+                        VerticalLayout {
                             alignment: center;
                             VectorIcon {
-                                commands: Theme.ic-smile;
+                                commands: Theme.ic-globe;
                                 stroke-color: Theme.dim-color;
-                                icon-size: 15px * Theme.scale;
+                                icon-size: 13px * Theme.scale;
+                                stroke-w: 1.8px;
                             }
                         }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: I18n.menu-language;
+                            font-size: 11.5px * Theme.scale;
+                            color: Theme.text-color;
+                            vertical-alignment: center;
+                            overflow: TextOverflow.elide;
+                        }
                     }
-                    if root.new-emoji != "" : Text {
-                        text: root.new-emoji;
-                        font-size: 15px * Theme.scale;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-
-                    em-btn-ta := TouchArea {
+                    m-lang := TouchArea {
                         mouse-cursor: MouseCursor.pointer;
                         clicked => {
-                            root.emoji-picker-for-edit = false;
-                            root.emoji-picker-open = !root.emoji-picker-open;
-                            root.date-picker-open = false;
+                            root.header-menu-open = false;
+                            root.toggle-language();
                         }
                     }
                 }
 
-                ComboBox {
-                    horizontal-stretch: 1;
-                    model: ["Normal", "Low", "In progress", "Medium", "High", "Urgent", "On hold"];
-                    current-index <=> root.new-status-index;
-                }
-
-                EnterpriseButton {
-                    label: root.new-date-label;
-                    icon-commands: Theme.ic-calendar;
-                    clicked => {
-                        root.date-picker-open = !root.date-picker-open;
-                        root.emoji-picker-open = false;
-                    }
-                }
-            }
-
-            // New Task Input + Brand Gold Add Button
-            HorizontalLayout {
-                spacing: 6px * Theme.scale;
-                LineEdit {
-                    horizontal-stretch: 1;
-                    text <=> root.new-text;
-                    placeholder-text: "Add a task…";
-                    font-size: 13.5px * Theme.scale;
-                    accepted => { root.add-task(); }
-                }
+                // 2. Dark / Light Theme Switcher
                 Rectangle {
-                    width: 38px * Theme.scale;
-                    height: 32px * Theme.scale;
-                    border-radius: 7px;
-                    background: add-ta.has-hover ? Theme.accent-color.darker(0.08) : Theme.accent-color;
-                    VerticalLayout {
-                        alignment: center;
-                        HorizontalLayout {
+                    height: 27px * Theme.scale;
+                    border-radius: Theme.radius-sm;
+                    background: m-theme.has-hover ? Theme.muted-bg : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px * Theme.scale;
+                        padding-right: 8px * Theme.scale;
+                        spacing: 7px * Theme.scale;
+                        VerticalLayout {
                             alignment: center;
                             VectorIcon {
-                                commands: Theme.ic-plus;
-                                stroke-color: Theme.accent-text;
-                                icon-size: 16px * Theme.scale;
-                                stroke-w: 2.3px;
+                                commands: Theme.dark-mode ? Theme.ic-sun : Theme.ic-moon;
+                                stroke-color: Theme.dim-color;
+                                icon-size: 13px * Theme.scale;
+                                stroke-w: 1.8px;
+                            }
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: Theme.dark-mode ? I18n.menu-theme-light : I18n.menu-theme-dark;
+                            font-size: 11.5px * Theme.scale;
+                            color: Theme.text-color;
+                            vertical-alignment: center;
+                            overflow: TextOverflow.elide;
+                        }
+                    }
+                    m-theme := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            root.header-menu-open = false;
+                            root.toggle-theme();
+                        }
+                    }
+                }
+
+                // Hairline Separator
+                Rectangle {
+                    height: 5px * Theme.scale;
+                    Rectangle {
+                        x: 4px * Theme.scale;
+                        y: 2px * Theme.scale;
+                        width: parent.width - 8px * Theme.scale;
+                        height: 1px;
+                        background: Theme.border-color;
+                    }
+                }
+
+                // 3. Export KPI Report (PDF)
+                Rectangle {
+                    height: 27px * Theme.scale;
+                    border-radius: Theme.radius-sm;
+                    background: root.total-count > 0 && m-pdf.has-hover ? Theme.muted-bg : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px * Theme.scale;
+                        padding-right: 8px * Theme.scale;
+                        spacing: 7px * Theme.scale;
+                        VerticalLayout {
+                            alignment: center;
+                            VectorIcon {
+                                commands: Theme.ic-chart;
+                                stroke-color: root.total-count > 0 ? Theme.text-color : Theme.dim-color;
+                                icon-size: 13px * Theme.scale;
+                                stroke-w: 1.9px;
+                            }
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: I18n.export-kpi-pdf;
+                            font-size: 11.5px * Theme.scale;
+                            font-weight: 500;
+                            color: root.total-count > 0 ? Theme.text-color : Theme.dim-color;
+                            vertical-alignment: center;
+                            overflow: TextOverflow.elide;
+                        }
+                    }
+                    m-pdf := TouchArea {
+                        mouse-cursor: root.total-count > 0 ? MouseCursor.pointer : MouseCursor.not-allowed;
+                        clicked => {
+                            if (root.total-count > 0) {
+                                root.header-menu-open = false;
+                                root.open-pdf-modal();
                             }
                         }
                     }
-                    add-ta := TouchArea {
+                }
+
+                // 4. Export JSON
+                Rectangle {
+                    height: 27px * Theme.scale;
+                    border-radius: Theme.radius-sm;
+                    background: root.total-count > 0 && m-exp.has-hover ? Theme.muted-bg : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px * Theme.scale;
+                        padding-right: 8px * Theme.scale;
+                        spacing: 7px * Theme.scale;
+                        VerticalLayout {
+                            alignment: center;
+                            VectorIcon {
+                                commands: Theme.ic-export;
+                                stroke-color: root.total-count > 0 ? Theme.dim-color : Theme.dim-color.transparentize(0.45);
+                                icon-size: 13px * Theme.scale;
+                                stroke-w: 1.8px;
+                            }
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: I18n.export-json;
+                            font-size: 11.5px * Theme.scale;
+                            color: root.total-count > 0 ? Theme.text-color : Theme.dim-color;
+                            vertical-alignment: center;
+                            overflow: TextOverflow.elide;
+                        }
+                    }
+                    m-exp := TouchArea {
+                        mouse-cursor: root.total-count > 0 ? MouseCursor.pointer : MouseCursor.not-allowed;
+                        clicked => {
+                            if (root.total-count > 0) {
+                                root.header-menu-open = false;
+                                root.export-json();
+                            }
+                        }
+                    }
+                }
+
+                // 5. Import JSON
+                Rectangle {
+                    height: 27px * Theme.scale;
+                    border-radius: Theme.radius-sm;
+                    background: m-imp.has-hover ? Theme.muted-bg : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px * Theme.scale;
+                        padding-right: 8px * Theme.scale;
+                        spacing: 7px * Theme.scale;
+                        VerticalLayout {
+                            alignment: center;
+                            VectorIcon {
+                                commands: Theme.ic-import;
+                                stroke-color: Theme.dim-color;
+                                icon-size: 13px * Theme.scale;
+                                stroke-w: 1.8px;
+                            }
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: I18n.import-json;
+                            font-size: 11.5px * Theme.scale;
+                            color: Theme.text-color;
+                            vertical-alignment: center;
+                            overflow: TextOverflow.elide;
+                        }
+                    }
+                    m-imp := TouchArea {
                         mouse-cursor: MouseCursor.pointer;
-                        clicked => { root.add-task(); }
+                        clicked => {
+                            root.header-menu-open = false;
+                            root.import-json();
+                        }
                     }
                 }
             }
         }
+    }
 
-        // ───────────────────── Right Enterprise Analytics Sidebar ─────────────────────
-        if Theme.is-wide : WorkspaceSidebar {
-            version-text: root.version-text;
-            progress-ratio: root.progress-ratio;
-            on-time-rate-text: root.on-time-rate-text;
-            total-count: root.total-count;
-            active-count: root.active-count;
-            done-count: root.done-count;
-            completed-today-count: root.completed-today-count;
-            urgent-high-count: root.urgent-high-count;
-            in-progress-count: root.in-progress-count;
-            normal-low-count: root.normal-low-count;
-            on-hold-count: root.on-hold-count;
-            overdue-count: root.overdue-count;
-            filter-index: root.filter-index;
+    // ───────────────────── Status Select Popover (Upward Radix Dropdown) ─────────────────────
+    if root.new-status-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: transparent;
 
-            select-filter(fidx) => { root.select-filter(fidx); }
-            open-pdf-modal() => { root.open-pdf-modal(); }
-            export-json() => { root.export-json(); }
-            import-json() => { root.import-json(); }
+        TouchArea {
+            clicked => { root.new-status-open = false; }
+        }
+
+        RadixSelectMenu {
+            x: (Theme.is-wide ? 16px : 12px) * Theme.scale + 42px * Theme.scale;
+            y: root.height - (Theme.is-wide ? 16px : 12px) * Theme.scale - 74px * Theme.scale - 204px * Theme.scale;
+            width: 195px * Theme.scale;
+            options: I18n.status-options;
+            selected-index: root.new-status-index;
+            select(idx) => {
+                root.new-status-index = idx;
+                root.new-status-open = false;
+            }
         }
     }
 
     // ───────────────────── Overlays & Modals ─────────────────────
-    if root.date-picker-open : DatePickerModal {
-        x: 0px;
-        y: 0px;
-        width: root.width;
-        height: root.height;
-        date-buf <=> root.new-date-buf;
-
-        step-date(d) => { root.step-new-date(d); }
-        apply-date-buf(v) => { root.apply-new-date-buf(v); }
-        set-preset(p) => { root.set-new-date-preset(p); }
-        close() => { root.date-picker-open = false; }
-    }
-
     if root.edit-open : EditTaskModal {
         x: 0px;
         y: 0px;
@@ -643,17 +944,34 @@ export component AppWindow inherits Window {
         edit-emoji <=> root.edit-emoji;
         edit-text <=> root.edit-text;
         edit-status-index <=> root.edit-status-index;
-        edit-date-buf <=> root.edit-date-buf;
+        edit-date-label: root.edit-date-label;
 
         open-emoji-picker() => {
             root.emoji-picker-for-edit = true;
             root.emoji-picker-open = true;
         }
-        step-date(d) => { root.step-edit-date(d); }
-        apply-date-buf(v) => { root.apply-edit-date-buf(v); }
-        set-preset(p) => { root.set-edit-date-preset(p); }
+        open-date-picker() => {
+            root.open-date-picker(true);
+        }
         save() => { root.save-edit(); }
         cancel() => { root.cancel-edit(); }
+    }
+
+    if root.date-picker-open : DatePickerModal {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        date-buf <=> root.picker-date-buf;
+        month-label: root.calendar-month-label;
+        calendar-days: root.calendar-days;
+
+        step-month(delta) => { root.step-calendar-month(delta); }
+        select-day(d) => { root.select-calendar-day(d); }
+        step-date(d) => { root.step-picker-date(d); }
+        apply-date-buf(v) => { root.apply-picker-date-buf(v); }
+        set-preset(p) => { root.set-picker-date-preset(p); }
+        close() => { root.date-picker-open = false; }
     }
 
     if root.emoji-picker-open : EmojiPickerModal {
