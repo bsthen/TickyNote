@@ -89,6 +89,10 @@ Pre-built binaries for **Windows**, **macOS**, and **Linux** are available on th
   ./tickynote-x86_64-unknown-linux-gnu
   ```
 
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
 ## Building from Source
 
 Requires a recent stable [Rust toolchain](https://rustup.rs).
